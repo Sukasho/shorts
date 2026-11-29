@@ -439,18 +439,14 @@ window.addEventListener('message', e => {
 });
 class TTPlayer {
   constructor(item, host, dur, onEnded, h){
-    this.h = h; this.item = item; this.host = host; this.onEnded = onEnded; this.ifr = null; this.ready = false; this.want = false; this.playing = false; TT.push(this);
+    this.h = h; this.item = item; this.host = host; this.onEnded = onEnded; this.ifr = null; this.ready = false; this.want = false; this.playing = false; this.mutedNow = null; this.coverPending = false; TT.push(this);
+    // 自動で再生されなかったときの最後の手段。通常は出ない（音を消した自動再生は、ブラウザに止められないため）
     this.tap = document.createElement('button'); this.tap.type = 'button'; this.tap.hidden = true; this.tap.className = 'yttap'; this.tap.textContent = 'タップして再生';
-    this.tap.addEventListener('click', () => {
-      this.tap.hidden = true; this.send('play');
-      // それでも再生されなければ、TikTok自身の再生ボタンを直接押せるようにする
-      clearTimeout(this.timer2);
-      this.timer2 = setTimeout(() => { if (!this.playing && this.want && this.ifr) this.ifr.style.pointerEvents = 'auto'; }, 1000);
-    });
+    this.tap.addEventListener('click', () => { this.tap.hidden = true; this.send('play'); this.send('unMute'); });
     // 読み込み中や再生前に、TikTokの白い画面が見えないように、黒いカバーをかけておく（再生が始まったら外す）
     this.cover = document.createElement('div'); this.cover.className = 'ttcover'; host.appendChild(this.cover);
     host.appendChild(this.tap);
-    // 自動再生が止められて、音を消して再生したときだけ出す、小さなボタン
+    // 音を出せなかったときだけ出す、小さなボタン（動画は、音なしで先に流れている）
     this.chip = document.createElement('button'); this.chip.type = 'button'; this.chip.hidden = true; this.chip.className = 'ttchip'; this.chip.textContent = 'タップして音を出す';
     this.chip.addEventListener('click', () => { this.send('unMute'); this.chip.hidden = true; S.sound = true; log('unmute_tap', { index: this.item.index, video_id: this.item.id, kind: this.item.kind }); });
     host.appendChild(this.chip);
@@ -462,61 +458,98 @@ class TTPlayer {
     d.querySelector('.t').textContent = '動画ID未設定'; d.lastChild.textContent = this.item.short || '';
     this.host.appendChild(d); this.msg = d;
   }
-  build(auto){
+  // 音を消して自動再生する（ブラウザに止められない）。先読みした動画も、見えないところで音なしで流れていて、見えた瞬間に頭に戻して音を出す
+  build(){
     if (this.ifr) return;
     const f = document.createElement('iframe');
-    f.src = 'https://www.tiktok.com/player/v1/' + encodeURIComponent(this.item.id) + '?controls=0&description=0&music_info=0&rel=0&loop=0&autoplay=' + (auto ? 1 : 0);
-    f.allow = 'autoplay; fullscreen; encrypted-media'; this.host.insertBefore(f, this.host.firstChild); this.ifr = f; this.buildAt = performance.now();
+    f.src = 'https://www.tiktok.com/player/v1/' + encodeURIComponent(this.item.id) + '?controls=0&description=0&music_info=0&rel=0&loop=0&autoplay=1&muted=1';
+    f.allow = 'autoplay; fullscreen; encrypted-media'; this.host.insertBefore(f, this.host.firstChild); this.ifr = f; this.buildAt = performance.now(); this.mutedNow = null;
   }
   send(type, value){
     if (!this.ifr || !this.ifr.contentWindow) return;
     const m = { 'x-tiktok-player': true, type }; if (value !== undefined) m.value = value;
     this.ifr.contentWindow.postMessage(m, '*');
   }
+  // 見える状態にする（カバーを外して、再生中として記録する）
+  showNow(){
+    clearTimeout(this.timerC); clearTimeout(this.timer); clearTimeout(this.timer3); clearTimeout(this.timer4);
+    this.coverPending = false; this.tap.hidden = true; this.cover.hidden = true;
+    if (this.ifr) this.ifr.style.pointerEvents = 'none';
+    this.h.play(); this.pokeSound();
+  }
+  // 音を出す。出せていなければ（ブラウザに止められたとき）、小さなボタンを出す
+  pokeSound(){
+    if (!this.want) return;
+    this.send('unMute'); clearTimeout(this.timerS);
+    this.timerS = setTimeout(() => { if (this.want) this.chip.hidden = this.mutedNow !== true; }, 900);
+  }
   onMsg(d){
-    if (d.type === 'onPlayerReady'){ this.ready = true; log('player_ready', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'load_ms=' + Math.round(performance.now() - (this.buildAt || performance.now())) + (this.want ? ';visible' : ';preloaded') }); if (this.want) this.start(); }
+    if (d.type === 'onPlayerReady'){
+      this.ready = true;
+      log('player_ready', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'load_ms=' + Math.round(performance.now() - (this.buildAt || performance.now())) + (this.want ? ';visible' : ';preloaded') });
+      if (this.want) this.start();
+    }
     else if (d.type === 'onStateChange'){
-      if (d.value === 1){ this.playing = true; this.everPlayed = true; this.tap.hidden = true; this.cover.hidden = true; clearTimeout(this.timer); clearTimeout(this.timer3);
-        if (this.muted && !S.sound) this.chip.hidden = false;
-        else if (S.sound) this.send('unMute'); if (this.ifr) this.ifr.style.pointerEvents = 'none'; this.h.play(); }
-      else if (d.value === 0){ this.h.stop(); if (this.want){ this.onEnded(); this.send('seekTo', 0); this.send('play'); } }
-      else { this.h.stop(); if (d.value === 2 || d.value === -1) this.playing = false; }
+      const v = d.value;
+      if (v === 1){
+        this.playing = true; this.everPlayed = true;
+        if (this.want && !this.coverPending) this.showNow();
+      }
+      else if (v === 0){
+        this.h.stop(); this.playing = false;
+        if (this.want) this.onEnded();
+        this.send('seekTo', 0); this.send('play');   // 見ている動画も、先読み中の動画も、終わったら頭に戻してくり返す
+      }
+      else { this.h.stop(); if (v === 2 || v === -1) this.playing = false; }
+    } else if (d.type === 'onMute'){
+      this.mutedNow = !!(d.value !== undefined ? d.value : d.muted);
+      if (!this.mutedNow) this.chip.hidden = true;
     } else if (d.type === 'onCurrentTime'){
-      const v = d.value, dur = v && typeof v === 'object' ? v.duration : d.duration;
+      const v = d.value, dur = v && typeof v === 'object' ? v.duration : d.duration, cur = v && typeof v === 'object' ? v.currentTime : d.currentTime;
       if (dur) this.h.dur(+dur);
+      // 先読みで流れていた動画を見せるときは、頭に戻ったことを確かめてから、カバーを外す
+      if (this.want && this.coverPending && this.playing && !(cur > 1.2)) this.showNow();
     } else if (d.type === 'onPlayerError'){
       const v = d.value, code = v && typeof v === 'object' ? v.errorCode : v;
       log('video_error', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'tiktok_error ' + code });
-      if (this.want) this.tap.hidden = false;
+      if (this.want && +code === 3002) this.tap.hidden = false;
     }
   }
-  start(){ if (this.everPlayed) this.send('seekTo', 0); this.send('play'); }
-  // 次に見る動画を、先に読み込んでおく（再生はしない）。スクロールしたあとの待ち時間を減らすため
-  preload(){ if (!this.item.missing && !this.ifr){ this.pre = true; this.build(false); } }
+  start(){ this.send('seekTo', 0); this.send('play'); this.pokeSound(); }
+  // 次に見る動画を、先に読み込んでおく（見えないところで、音なしで流しておく）
+  preload(){ if (!this.item.missing && !this.ifr){ this.pre = true; this.build(); } }
   // 通りすぎた動画のプレーヤーは、メモリを空けるため、しばらくしたら外す（戻ったときは作り直す）
-  release(){ if (!this.ifr) return; this.pause(); this.ifr.remove(); this.ifr = null; this.ready = false; this.rebuilt = false; this.pre = false; this.cover.hidden = false; }
+  release(){ if (!this.ifr) return; this.pause(); this.ifr.remove(); this.ifr = null; this.ready = false; this.playing = false; this.rebuilt = false; this.pre = false; this.mutedNow = null; this.cover.hidden = false; }
   play(){
     if (this.item.missing){
       this.showMissing();
       log('video_error', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'tiktok_id_missing' });
       return;
     }
-    this.want = true; this.playing = false; this.muted = false; this.cover.hidden = false; this.build(true);
-    if (this.ready) this.start();
-    // 1.5秒たっても再生されなければ、音を消して再生を試す。3.5秒でもだめなら、タップ表示を出す
-    clearTimeout(this.timer); clearTimeout(this.timer3);
-    this.timer = setTimeout(() => {
-      if (!this.playing && this.want){ this.muted = true; this.send('mute'); this.send('play'); log('autoplay_blocked', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'try_muted' }); }
-    }, 1500);
-    this.timer3 = setTimeout(() => { if (!this.playing && this.want) this.tap.hidden = false; }, 3500);
-    // 先読みしておいた埋め込みが、見える時点でも動き出していなければ、一度だけ作り直す（先読みが効かなかったときの保険。以前の版と同じ動きになる）
-    clearTimeout(this.timer4);
-    this.timer4 = setTimeout(() => { if (!this.playing && !this.ready && this.want && !this.rebuilt && this.pre && this.ifr && performance.now() - this.buildAt > 6000){ this.rebuilt = true; this.pre = false; this.ifr.remove(); this.ifr = null; this.build(true); log('player_rebuild', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'not_ready_in_6s' }); } }, 6500);
+    this.want = true;
+    const hot = !!(this.ifr && this.ready && this.playing);   // 先読みで、すでに流れている
+    this.build();
+    if (hot){
+      this.coverPending = true; this.cover.hidden = false; this.start();
+      log('player_reveal', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'preloaded_playing' });
+      clearTimeout(this.timerC); this.timerC = setTimeout(() => { if (this.want && this.coverPending) this.showNow(); }, 500);
+    } else {
+      this.coverPending = false; this.cover.hidden = false; this.playing = false;
+      if (this.ready) this.start();
+    }
+    // 2秒たっても再生されなければ、もう一度再生を送る。6秒たってもだめなら、タップ表示を出す（最後の手段）
+    clearTimeout(this.timer); clearTimeout(this.timer3); clearTimeout(this.timer4);
+    this.timer = setTimeout(() => { if (!this.playing && this.want && this.ready){ this.send('play'); log('autoplay_blocked', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'resend_play' }); } }, 2000);
+    this.timer3 = setTimeout(() => { if (!this.playing && this.want) this.tap.hidden = false; }, 6000);
+    // 先読みしておいた埋め込みが、6秒以上たっても動き出さないときは、一度だけ作り直す（保険）
+    this.timer4 = setTimeout(() => { if (!this.playing && !this.ready && this.want && !this.rebuilt && this.pre && this.ifr){ this.rebuilt = true; this.pre = false; this.ifr.remove(); this.ifr = null; this.build(); log('player_rebuild', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'not_ready_preloaded' }); } }, 6500);
   }
   pause(){
-    this.want = false; clearTimeout(this.timer); clearTimeout(this.timer2); clearTimeout(this.timer3); clearTimeout(this.timer4); this.tap.hidden = true; this.chip.hidden = true;
+    this.want = false; this.coverPending = false;
+    clearTimeout(this.timer); clearTimeout(this.timer3); clearTimeout(this.timer4); clearTimeout(this.timerC); clearTimeout(this.timerS);
+    this.tap.hidden = true; this.chip.hidden = true;
     if (this.ifr) this.ifr.style.pointerEvents = 'none';
-    if (this.ready) this.send('pause');
+    if (this.ready){ this.send('pause'); }
   }
 }
 
@@ -627,7 +660,7 @@ function updateDbg(){
   const it = S.items[S.active]; if (!it) return;
   const el = ((performance.now() - S.t0) / 1000), m = Math.floor(el / 60), s = Math.floor(el % 60);
   const unrelSoFar = S.items.slice(0, S.active + 1).filter(x => x.kind === 'unrelated').length;
-  $('dbg').textContent = (S.active + 1) + ' 本目\n' + (it.kind === 'related' ? '関係ある' : '関係ない') + '（' + it.type + '）' + (it.test ? ' 問題あり' : '') + '\n経過 ' + m + ':' + String(s).padStart(2, '0') + ' / ' + S.cfg.limit + ':00\n関係ない累計 ' + unrelSoFar + '本\n今の確率 ' + Math.round(pAt(m * 60 + s, S.cfg) * 100) + '%';
+  $('dbg').textContent = (S.active + 1) + ' 本目\n' + (it.kind === 'related' ? '関係ある' : '関係ない') + '（' + it.type + '）' + (it.test ? ' 問題あり' : '') + '\n経過 ' + m + ':' + String(s).padStart(2, '0') + ' / ' + S.cfg.limit + ':00\n関係ない累計 ' + unrelSoFar + '本\n今の確率 ' + Math.round(pAt(m * 60 + s, S.cfg) * 100) + '%' + (it.type === 'tiktok' ? '\n音 ' + (S.players[S.active].mutedNow === true ? 'ミュート' : S.players[S.active].mutedNow === false ? '出ている' : '不明') : '');
 }
 // 次の1本の先読みは、いま見ている動画が再生を始めたあとに行う（同時に読み込むと、いまの動画の読み込みが遅くなるため）。スクロール中は待つ
 function preNext(i){
