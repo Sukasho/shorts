@@ -474,7 +474,7 @@ class TTPlayer {
     this.ifr.contentWindow.postMessage(m, '*');
   }
   onMsg(d){
-    if (d.type === 'onPlayerReady'){ this.ready = true; if (this.want) this.start(); }
+    if (d.type === 'onPlayerReady'){ this.ready = true; if (this.want) this.start(); else if (this.h.idleReady) this.h.idleReady(); }
     else if (d.type === 'onStateChange'){
       if (d.value === 1){ this.playing = true; this.everPlayed = true; this.tap.hidden = true; this.cover.hidden = true; clearTimeout(this.timer); clearTimeout(this.timer3);
         if (this.muted && !S.sound) this.chip.hidden = false;
@@ -596,12 +596,15 @@ function activate(i){
   S.players[i].play();
   ensureAhead(i);
   // 先読みと片づけは、スクロールが止まって少しあとに行う。止まった直後に重い処理をすると、スクロールの最後が、もたつくため
+  // 次の1本をまず作り、それが読み込み終わったら（idleReady）、その次も作る。通りすぎた動画は1本前まで外す（同時に作るのは、最大 現在+先2本）
   clearTimeout(S.pl);
-  S.pl = setTimeout(() => {
+  const tryPre = () => {
     if (!S || S.ended || S.active !== i) return;
+    if (S.sg || performance.now() - (S.lastScrollAt || 0) < 250){ S.pl = setTimeout(tryPre, 200); return; }   // スクロール中は待つ
     const nx = S.players[i + 1]; if (nx && nx.preload) nx.preload();
-    const old = S.players[i - 2]; if (old && old.release) old.release();
-  }, 700);
+    for (let j = i - 1; j >= Math.max(0, i - 3); j--){ const old = S.players[j]; if (old && old.release) old.release(); }
+  };
+  S.pl = setTimeout(tryPre, 350);
   if (TEST_LOCK_S > 0 && it.test){
     const f = $('feed'); f.style.overflowY = 'hidden'; clearTimeout(S.lk);
     log('lock_start', { index: i, video_id: it.id, kind: it.kind, note: 'lock_s=' + TEST_LOCK_S });
@@ -632,7 +635,8 @@ function addSlide(){
   const slide = document.createElement('section'); slide.className = 'slide'; slide.dataset.i = i;
   feed.appendChild(slide);
   const onEnded = () => { S.endedCount[i]++; log('video_ended', { index: i, video_id: it.id, kind: it.kind, note: 'count=' + S.endedCount[i] }); };
-  const hooks = { play: () => playOn(i), stop: () => playOff(i), dur: d => setDur(i, d) };
+  const hooks = { play: () => playOn(i), stop: () => playOff(i), dur: d => setDur(i, d),
+    idleReady: () => { const go = () => { if (!S || S.ended || S.active < 0) return; const j = i + 1; if (!(j <= S.active + 2 && i >= S.active && S.players[j] && S.players[j].preload)) return; if (S.sg){ setTimeout(go, 300); return; } S.players[j].preload(); }; go(); } };
   const P = it.type === 'file' ? FilePlayer : it.type === 'youtube' ? YTPlayer : it.type === 'tiktok' ? TTPlayer : DemoPlayer;
   const pl = new P(it, slide, S.cfg.dur, onEnded, hooks); S.players.push(pl);
   S.io.observe(slide);
