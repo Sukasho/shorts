@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TikTok埋め込みの確認</title>
+<style>
+body{font-family:system-ui,"Hiragino Sans","Yu Gothic",sans-serif;margin:12px;line-height:1.5;color:#111}
+h1{font-size:1.1rem} h2{font-size:.95rem;margin:14px 0 4px}
+.box{border:1px solid #ccc;border-radius:8px;padding:8px;margin-bottom:10px}
+iframe{width:200px;height:355px;border:1px solid #999;border-radius:6px;background:#000;display:block}
+.log{font:12px/1.4 ui-monospace,Consolas,monospace;background:#f5f5f5;padding:6px;border-radius:6px;white-space:pre-wrap;min-height:2.4em;margin-top:6px}
+.url{font-size:11px;word-break:break-all;color:#555}
+button{font-size:1rem;padding:8px 14px}
+</style>
+</head>
+<body>
+<h1>TikTok埋め込みの確認（1回だけ読み込みます）</h1>
+<p>下の枠が動画として出るか、黒いままか、エラー番号が出るかを見てください。ボタンを押すまで、何も読み込みません。再読み込みはしないでください。</p>
+<button id="go" type="button">読み込む</button>
+<div id="area"></div>
+<script>
+const ID = '7639240534292319495';
+const V = [
+  { k: 'A', t: '設定なし', u: 'https://www.tiktok.com/player/v1/' + ID },
+  { k: 'B', t: 'controls=0 など（3つ）', u: 'https://www.tiktok.com/player/v1/' + ID + '?controls=0&description=0&music_info=0' },
+  { k: 'C', t: 'フィードと同じ設定（autoplay・muted つき）', u: 'https://www.tiktok.com/player/v1/' + ID + '?controls=0&description=0&music_info=0&rel=0&loop=0&autoplay=1&muted=1' },
+  { k: 'D', t: '別の埋め込み方式（embed/v2）', u: 'https://www.tiktok.com/embed/v2/' + ID }
+];
+const logs = {};
+document.getElementById('go').addEventListener('click', function () {
+  this.disabled = true;
+  const area = document.getElementById('area');
+  V.forEach(v => {
+    const d = document.createElement('div'); d.className = 'box';
+    d.innerHTML = '<h2>' + v.k + '：' + v.t + '</h2><div class="url"></div>';
+    d.querySelector('.url').textContent = v.u;
+    const f = document.createElement('iframe'); f.allow = 'autoplay *; fullscreen; encrypted-media'; f.dataset.k = v.k; f.src = v.u;
+    const l = document.createElement('div'); l.className = 'log'; l.textContent = '（受信なし）'; logs[v.k] = l;
+    d.appendChild(f); d.appendChild(l); area.appendChild(d);
+  });
+});
+window.addEventListener('message', e => {
+  if (!/tiktok\.com$/.test(new URL(e.origin).hostname)) return;
+  const fr = [...document.querySelectorAll('iframe')].find(f => f.contentWindow === e.source);
+  if (!fr) return;
+  const l = logs[fr.dataset.k]; if (!l) return;
+  let s; try { s = JSON.stringify(e.data); } catch (_) { s = String(e.data); }
+  if (l.textContent === '（受信なし）') l.textContent = '';
+  l.textContent += new Date().toLocaleTimeString() + '  ' + s.slice(0, 160) + '\n';
+});
+</script>
+</body>
+</html>
