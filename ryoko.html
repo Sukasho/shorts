@@ -1,0 +1,991 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>スクロール視聴実験</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap">
+<style>
+/* Layout: 設定画面（実験者用）→ 全画面の縦スクロール視聴 → 終了画面（ログ書き出し）。暗い画面で動画に集中させる */
+:root{
+  --bg:#0e1013; --surface:#171a1f; --fg:#eceae4; --muted:#9a9a96; --line:#2a2e35;
+  --rel:#e8a33d; --unrel:#5fa8d3; --on-accent:#1a1307;
+  --font:"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic","Noto Sans JP",system-ui,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font-family:var(--font);font-size:15px;line-height:1.6;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0}
+*{box-sizing:border-box}
+h1{font-size:1.5rem;line-height:1.3;margin:0;text-wrap:balance}
+.wrap{max-width:560px;margin:0 auto;padding-block:24px 40px;display:flex;flex-direction:column;gap:20px}
+.lead{color:var(--muted);margin:4px 0 0;font-size:.9rem}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+label{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(--muted);min-width:0}
+input[type=text],input[type=number]{background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:6px;
+  padding:10px 12px;font:inherit;font-size:1rem;width:100%;min-width:0}
+input:focus-visible,button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:2px solid var(--rel);outline-offset:2px}
+.check{flex-direction:row;align-items:center;gap:8px;color:var(--fg);font-size:.9rem}
+.plan{display:flex;flex-direction:column;gap:8px}
+.plan h2,.sec h2{font-size:.8rem;font-weight:500;color:var(--muted);margin:0;letter-spacing:.06em}
+.strip{display:flex;gap:2px;height:28px}
+.strip i{flex:1 1 0;min-width:0;border-radius:2px;background:var(--rel)}
+.strip i.u{background:var(--unrel)}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:.8rem;color:var(--muted)}
+.legend b{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.stat{font-variant-numeric:tabular-nums;font-size:.9rem}
+button{font:inherit;cursor:pointer}
+.btn{background:var(--rel);color:var(--on-accent);border:0;border-radius:8px;padding:14px 20px;font-weight:700;font-size:1.05rem}
+.btn.sub{background:var(--surface);color:var(--fg);border:1px solid var(--line);font-weight:500;font-size:.95rem;padding:10px 14px}
+details{border:1px solid var(--line);border-radius:8px;padding:10px 14px;background:var(--surface)}
+summary{cursor:pointer;font-size:.9rem}
+details p,details pre{font-size:.85rem;color:var(--muted);margin:10px 0 0}
+pre{font-family:var(--mono);white-space:pre-wrap;overflow-x:auto;background:var(--bg);padding:10px;border-radius:6px;color:var(--fg)}
+
+/* 全画面フィード */
+.screen{position:fixed;inset:0;background:var(--bg);z-index:5}
+.feed{position:absolute;inset:0;overflow-y:scroll;scroll-snap-type:y mandatory;overscroll-behavior:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.feed::-webkit-scrollbar{display:none}
+.slide{position:relative;height:100%;width:100%;scroll-snap-align:start;scroll-snap-stop:always;overflow:hidden;background:#000}
+.ytlayer{position:absolute;inset:0;background:#000;visibility:hidden;pointer-events:none;z-index:3}
+.ytlayer iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.ttcover{position:absolute;inset:0;background:#000;z-index:1;pointer-events:none}
+.ttchip{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);z-index:3;background:rgba(0,0,0,.65);color:#fff;border:1px solid rgba(255,255,255,.6);border-radius:999px;padding:10px 18px;font:inherit;font-size:.95rem}
+.yttap{position:absolute;inset:0;width:100%;background:rgba(0,0,0,.55);color:#fff;border:0;font:inherit;font-size:1.1rem;pointer-events:auto;z-index:2}
+.slide iframe,.slide video{position:absolute;inset:0;width:100%;height:100%;border:0;object-fit:cover;pointer-events:none}
+.demo{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:32px;text-align:center}
+.demo .t{font-size:clamp(1.6rem,7vw,2.4rem);font-weight:700;line-height:1.25;text-wrap:balance;color:#fff;text-shadow:0 2px 12px rgba(0,0,0,.35)}
+.demo .s{font-size:.85rem;color:rgba(255,255,255,.75)}
+.demo .bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(255,255,255,.2)}
+.demo .bar i{display:block;height:100%;background:#fff;transform-origin:left;transform:scaleX(0)}
+.hud{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;pointer-events:none;
+  padding:calc(8px + env(safe-area-inset-top,0px)) max(8px,env(safe-area-inset-left,0px)) 0 max(8px,env(safe-area-inset-left,0px));z-index:6}
+.dbg{font-family:var(--mono);font-size:.7rem;line-height:1.4;background:rgba(0,0,0,.6);color:#fff;border-radius:6px;padding:6px 8px;font-variant-numeric:tabular-nums;white-space:pre}
+.stop{pointer-events:auto;background:rgba(0,0,0,.35);color:rgba(255,255,255,.55);border:1px solid rgba(255,255,255,.25);border-radius:6px;
+  min-width:44px;min-height:44px;font-size:.75rem;margin-left:auto}
+/* 終了ボタンを出す時刻まえは見えない（実験者だけが、1.5秒の長押しで終了できる）。時刻をすぎると、被験者向けに見えるようになる */
+.stop.hid{opacity:0;background:transparent;border-color:transparent}
+.stop.ready{background:rgba(255,255,255,.16);color:#fff;border-color:rgba(255,255,255,.65);padding:8px 14px;font-size:.9rem}
+.cfmwrap{position:absolute;inset:0;z-index:10;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:24px}
+.cfmwrap[hidden]{display:none}
+.cfmbox{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:14px;text-align:center;max-width:320px;width:100%}
+.cfmbox p{margin:0;font-size:1.1rem}
+.cfmbox .row{justify-content:center}
+.end{overflow-y:auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.end .wrap{padding-top:calc(24px + env(safe-area-inset-top,0px));padding-bottom:calc(40px + env(safe-area-inset-bottom,0px))}
+textarea{width:100%;min-height:180px;background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:10px;font-family:var(--mono);font-size:.72rem;resize:vertical}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.btn.sub.on{border-color:var(--rel);color:var(--rel)}
+.sumv{display:grid;grid-template-columns:1fr auto;gap:4px 14px;font-size:.85rem;font-variant-numeric:tabular-nums;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.sumv span:nth-child(odd){color:var(--muted)}
+.sumv span:nth-child(even){text-align:right}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head><body>
+<main id="setup" class="wrap">
+  <header>
+    <h1>スクロール視聴実験</h1>
+    <p class="lead" style="margin:0">お題：日本の旅行</p>
+    <p class="lead" style="font-size:.75rem">版：2026-12-19 旅行完全版（問題あり動画は問1〜問10の順に出題。関係ある動画70本〈問題あり10本〉＋関係ない動画100本。記録にジャンルの列あり）</p>
+    <p class="lead" style="color:var(--rel)">視聴を始める前に、内容テストの回答用紙を、1分間見てもらってください。</p>
+    <p class="lead">縦にスクロールして次の動画を見る画面です。後ろにいくほど、お題と関係のない動画の割合が増えます。</p>
+  </header>
+  <p id="ttWarn" class="lead" style="color:var(--rel)" hidden></p>
+  <p id="fileWarn" class="lead" style="color:var(--rel)" hidden>このファイルを直接開いているため、YouTubeやTikTokの動画は再生されません（YouTubeはエラー153）。Webに置くか、パソコンで簡単なサーバーを起動して、http:// のアドレスで開いてください。</p>
+
+  <section class="grid" aria-label="設定">
+    <label for="pid">参加者ID<input id="pid" type="text" value="P01" autocomplete="off"></label>
+    <label for="pmax">その時刻以降の割合（関係ない%）<input id="pmax" type="number" value="90" min="0" max="100" inputmode="numeric"></label>
+    <label for="kt">関係ない動画を出し始める（分）<input id="kt" type="number" value="10" min="0" max="120" inputmode="numeric"></label>
+    <label for="full">その割合になる時刻（分）<input id="full" type="number" value="25" min="1" max="120" inputmode="numeric"></label>
+    <label for="tspan">問題あり動画を出し終える時刻（分）<input id="tspan" type="number" value="30" min="1" max="120" inputmode="numeric"></label>
+    <label for="endfrom">終了ボタンを出す時刻（分。0なら最初から）<input id="endfrom" type="number" value="0" min="0" max="240" inputmode="numeric"></label>
+    <label for="dur">試作動画の長さ（秒）<input id="dur" type="number" value="8" min="2" max="120" inputmode="numeric"></label>
+    <label for="fast">すぐスキップの基準（秒）<input id="fast" type="number" value="3" min="1" max="30" inputmode="numeric"></label>
+    <label for="buf">先読みの本数<input id="buf" type="number" value="5" min="1" max="8" inputmode="numeric"></label>
+  </section>
+  <label class="check" for="debug"><input id="debug" type="checkbox">実験者用の表示を出す（本番では、チェックしない）</label>
+
+  <section class="plan" aria-label="動画の並び">
+    <h2>関係ない動画が出る割合（1マスが1分）</h2>
+    <div id="strip" class="strip" role="img" aria-label="動画の並び"></div>
+    <div class="legend"><span><b style="background:var(--rel)"></b>お題に関係ある</span><span><b style="background:var(--unrel)"></b>関係ない</span></div>
+    <div id="stat" class="stat"></div>
+    <div id="cat" class="stat" style="color:var(--muted);font-size:.8rem"></div>
+    <div id="cat2" class="stat" style="color:var(--muted);font-size:.8rem"></div>
+  </section>
+
+  <button id="start" class="btn" type="button">視聴を始める</button>
+
+  <details>
+    <summary>本物の動画に差し替えるには</summary>
+    <p>ファイル先頭付近の <code>REAL</code> に、動画のIDを並べます。今は、関係ある50本が入っています。関係ない動画は、これから入れます。TikTokは、URLの /video/ のあとの数字がIDです。このファイルは、Webに置いたときだけ動画が再生されます。</p>
+    <pre>const REAL = {
+  related:   [{type:'youtube', id:'動画ID'},
+              {type:'tiktok', id:'投稿ID（数字）'},
+              {type:'tiktok', url:'https://www.tiktok.com/@名前/video/数字'},
+              {type:'youtube', id:'動画ID', test:true},
+              {type:'file', src:'videos/r01.mp4'}],
+  unrelated: [{type:'youtube', id:'動画ID'}]
+};</pre>
+  </details>
+</main>
+
+<div id="feedScreen" class="screen" hidden>
+  <div id="feed" class="feed" tabindex="-1"></div>
+  <div class="hud"><div id="dbg" class="dbg" hidden></div><button id="stop" class="stop hid" type="button" aria-label="視聴を終える">終了</button></div>
+  <div id="cfm" class="cfmwrap" hidden><div class="cfmbox"><p>視聴を終えますか？</p><div class="row"><button id="cfmYes" class="btn cfm" type="button">終える</button><button id="cfmNo" class="btn sub cfm" type="button">続ける</button></div></div></div>
+</div>
+
+<div id="endScreen" class="screen end" hidden>
+  <div class="wrap">
+    <h1>視聴を終了しました</h1>
+    <div id="endStat" class="stat"></div>
+    <section class="sec" style="display:flex;flex-direction:column;gap:8px">
+      <h2>この視聴の要約</h2>
+      <div id="sumView" class="sumv"></div>
+      <p class="lead" style="margin:0;font-size:.8rem">最後の1本（時間切れや終了ボタンで途中になった動画）は、すぐスキップの割合・最後まで見た割合・滞在時間の中央値には入れていません。</p>
+    </section>
+    <section class="sec" style="display:flex;flex-direction:column;gap:8px">
+      <h2>記録（CSV）</h2>
+      <div class="row" role="group" aria-label="記録の種類">
+        <button class="btn sub on" type="button" data-k="events" aria-pressed="true">イベント</button>
+        <button class="btn sub" type="button" data-k="visits" aria-pressed="false">1本ごと</button>
+        <button class="btn sub" type="button" data-k="summary" aria-pressed="false">要約</button>
+      </div>
+      <div id="kindNote" class="stat" style="color:var(--muted);font-size:.8rem"></div>
+      <textarea id="csv" readonly aria-label="記録のCSV"></textarea>
+      <div class="row">
+        <button id="copy" class="btn sub" type="button">コピーする</button>
+        <button id="dl" class="btn sub" type="button">この表を保存</button>
+        <button id="dlAll" class="btn sub" type="button">3つとも保存</button>
+      </div>
+      <div id="msg" class="stat" aria-live="polite"></div>
+    </section>
+    <button id="again" class="btn sub" type="button">設定にもどる</button>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+const REAL = {
+  // 日本の旅行（フィード条件）の関係ある動画70本（2026-12-19 全国の地域がまんべんなく入るように選び直し）。
+  // test: true は、内容テスト（フィード条件）の問1〜問10に使う動画で、q の番号の順に出題します。
+  related: [
+    { type: 'tiktok', url: 'https://www.tiktok.com/@hina_tabilog/video/7589944119842295061', test: true, q: 1 },  // Q1 絶景7選：1つ目の場所（日本の絶景7選（60秒・6730万回））
+    { type: 'tiktok', url: 'https://www.tiktok.com/@___utsusemi___/video/7633405423558692117' },  // 日本の絶景まとめ（60秒・1130万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@iam_yui_o0/video/7631915843206515988' },  // 関西ジブリカフェ5選（61秒・420万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@shiori____gourmet/video/7351599924112346386', test: true, q: 5 },  // Q5 愛知4選：最後の場所（愛知旅行おすすめスポット4選（41秒・330万回））
+    { type: 'tiktok', url: 'https://www.tiktok.com/@hissatsu_odekake_nin/video/7486331126148091153' },  // 東京旅行で行ってよかった場所（60秒・320万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@mm_23357/video/7682000303444512008' },  // 箱根温泉 いくらかけ放題の宿（33秒・320万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@tokyomogumogugurume/video/7677537242029509895', test: true, q: 6 },  // Q6 道頓堀食べ歩き：踊りだこの値段（大阪道頓堀 食べ歩き5選（76秒・270万回））
+    { type: 'tiktok', url: 'https://www.tiktok.com/@fuu.odekake2/video/7628937334137834772' },  // 名古屋 どうぶつの森水族館（大阪から90分）（19秒・270万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@films_pindy/video/7635251120411036946' },  // 一度は行くべきエモい絶景（23秒・240万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@masakigurume/video/7518359799550070036' },  // 福岡 もつ鍋専門店（81秒・200万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@chipasuke/video/7540959797869382919' },  // 福岡 お寿司バイキング（65秒・170万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@rito_tiktok/video/7572911556598484232' },  // 名古屋 レゴランド（54秒・170万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@totonoi_life/video/7652298920734903560' },  // 自然好きにおすすめの旅先（伊根の舟屋など）（20秒・170万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@yu__n________/video/7576216028254883080' },  // 箱根ロープウェイの絶景（69秒・150万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@yui_growth/video/7550595090130013447' },  // 名古屋観光1日プラン（71秒・150万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ruru_odekeke/video/7613374832369077525' },  // 予算2万円 銀山温泉1泊2日（21秒・130万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@aina_triplog/video/7602944270030474514', test: true, q: 2 },  // Q2 小樽旅：三角市場のいけす（小樽観光おすすめ5選（35秒・120万回））
+    { type: 'tiktok', url: 'https://www.tiktok.com/@rei7310cafe.lunch/video/7589900098851851541' },  // 博多駅 明太子グルメ（12秒・120万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@tokyospot_official/video/7677952533419068679' },  // 千と千尋みたいな海列車（15秒・110万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@msvloog/video/7622321967240187157' },  // 京都vlog（ごはん）（64秒・110万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@cham_trip/video/7581446483241684242' },  // 清水寺の食べ歩き（43秒・110万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@chipasuke/video/7643063695869873428' },  // 長崎 デカネタ寿司（60秒・99万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@tokyotrip_0617/video/7665101791893245205' },  // 江戸東京たてもの園（26秒・98万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@choco.mochi.tabi/video/7691701822020455687' },  // 北海道 海鮮食べ放題ホテル（45秒・94万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@sweets_likezoo/video/7658630379007413524' },  // 車なし金沢1泊2日（60秒・85万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@kyoto_withqoo/video/7609347699518983444' },  // ユニバ裏ワザ（48秒・82万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@maa_hotel/video/7627085020418624769', test: true, q: 9 },  // Q9 沖縄5選：水族館（沖縄 かりゆし水族館など（47秒・76万回））
+    { type: 'tiktok', url: 'https://www.tiktok.com/@sana.nagasaki/video/7660076867172519169' },  // 長崎 サンリオ御朱印の神社（20秒・75万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@hotarunotabi01/video/7712434038807612680' },  // 北八ヶ岳の雪景色（43秒・73万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@yoidore_gourmet/video/7572893390279380232' },  // 仙台 商店街の食べ歩き（20秒・69万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@maru_osakatrend/video/7708364071157943560' },  // 大阪 クリスマスマーケット（20秒・63万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@tokyospot_official/video/7679361744988359956' },  // 鋸山ロープウェイ（19秒・62万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@mytrip_maimai/video/7642338966611430677' },  // 映える大阪スポット3選（36秒・59万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@egoist.1216/video/7706000486402510101' },  // 花貫渓谷の紅葉（31秒・59万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@masakana_osaka_date/video/7663065269807418632' },  // 大阪の体験型スポット5選（62秒・58万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@namida_bokuro._/video/7571071535717420305' },  // 北海道旅行 気をつけること4選（15秒・58万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@aki.hotel/video/7709454878195633415', test: true, q: 4 },  // Q4 東京の穴場3選：紹介されていなかった場所（東京の穴場スポット3選（43秒・57万回））
+    { type: 'tiktok', url: 'https://www.tiktok.com/@mimi.misamiyu.97/video/7619652127056612629' },  // 北海道3泊4日の行き先（18秒・54万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@hotarunotabi01/video/7597758692955524359' },  // 京都 人混みを避ける1人旅ルート（56秒・52万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@amato.fukgourmet/video/7597046263745350930' },  // 福岡 隠れ家もつ鍋（15秒・52万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ryo.channel/video/7667138658599734546' },  // 仙台 1泊2日の弾丸旅（60秒・49万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@mii_solotravel/video/7589885656495607061' },  // 行って良かったひとり旅（56秒・47万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@hikaru_a0201/video/7642681310494067989' },  // 箱根 食べ歩き11選（65秒・45万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ryo.channel/video/7667532154426952968' },  // 仙台 オールインクルーシブ温泉宿（67秒・37万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@namichanvlog/video/7596630648878550290' },  // 女子大生の京都一人旅（費用つき）（42秒・37万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@yokohama_tabi/video/7633278270326197524' },  // 関東から日帰り絶景5選（24秒・35万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ine_dayou/video/7602631887944781076', test: true, q: 10 },  // Q10 旅行の節約術：一番節約できる方法（旅行の節約術（25秒・34万回））
+    { type: 'tiktok', url: 'https://www.tiktok.com/@__mefil/video/7617820892047068436' },  // 人生初の北海道（65秒・33万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@tanshio_37/video/7704304524776787218' },  // お台場 昭和レトロの街（29秒・33万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@haruma0618/video/7659613785434361109' },  // 小樽 食べ歩き15選（73秒・33万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@kyushu_memo/video/7599158980333587719' },  // 徒歩で巡る長崎観光（61秒・32万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@chihana_hitomi/video/7591433759614831892' },  // この冬行くべき旅行先5選（60秒・32万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@muren0355/video/7598902351751089426' },  // 電車とバスで行ける北海道5選（35秒・32万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@fun.fun.okinawa/video/7698351411414715655' },  // 沖縄にしかないスーパーの商品（61秒・30万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@choco.mochi.tabi/video/7413687948085824786' },  // 香川 金比羅さん（こんぴらさん）（59秒・120万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@popo.life_kyushu/video/7658981934709607688' },  // 鹿児島で一番きれいな海（25秒・94万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ryu_tohokutrip/video/7630268050532601096' },  // 東北の最強パワースポット（30秒・83万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@yukichi5023/video/7654203289134697736' },  // 鹿児島って広いよね（64秒・64万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@maru.kagawa/video/7666031543613230357' },  // 香川 チョコのテーマパーク（20秒・50万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@soratabi_aomori/video/7635993563783892242' },  // 青森ガイド（23秒・49万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ko_to.no/video/7607038704309275925' },  // 鹿児島 桜島ビューの宿と黒豚（60秒・43万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ine_dayou/video/7645269355206397205' },  // 青森 八戸ひとり旅（60秒・31万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@noburin_zekkei/video/7591836671717477652' },  // 鹿児島 霧島 絶景とグルメ（36秒・31万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@chobitcouple_kurumi/video/7508743464163478792' },  // 香川 小豆島 1日プラン（62秒・29万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@mii_solotravel/video/7596303877385800968' },  // 青森 弘前ひとり旅（52秒・28万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@rinalog321/video/7716715255283387668', test: true, q: 7 },  // Q7 香川デートプラン：不二ベーカリーのパン（香川1日デートプラン（60秒・22万回））
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ryomai_odkk/video/7648953935436188936' },  // 青森・オモロい11選（100秒・19万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ohashi___z/video/7566563164658109704' },  // 岩手 盛岡グルメ（56秒・18万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@nihontabiclub/video/7568836732473363720', test: true, q: 8 },  // Q8 鹿児島1日：入っていなかった場所（鹿児島 知覧・桜島・天文館を1日で（90秒・17万回））
+    { type: 'tiktok', url: 'https://www.tiktok.com/@kou_47_traveler/video/7702390637852691719', test: true, q: 3 },  // Q3 青森旅の落とし穴：朝ごはん（青森旅の3つの落とし穴（45秒・2万回））
+  ],
+  // 関係ない動画（2026-12-18 入れ替え）。genre はジャンルの印で、1本ごとの記録（visits）に出る
+  unrelated: [
+    // ---- 前からの動画で残したもの（28本） ----
+    { type: 'tiktok', url: 'https://www.tiktok.com/@rakko.ranking/video/7692311254542617877', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@love__dog3150/video/7580344595582618898', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@sekaiomosiro/video/7694561768026164488', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@doubutuiyashi/video/7634165104833056007', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@tamasoundss/video/7667906151035538695', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@zoo92508/video/7642670585599872264', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@neko_neko_neeeko/video/7618890218036301063', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ssq1725781544/video/7650162627607481621', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@doubutuiyashi/video/7678663511412722952', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@user2666149059015/video/7661884341403880711', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@petbuzz_today/video/7692391296618532117', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@akka21388fi/video/7627099228401061138', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ejjcmamcsc/video/7711543664358575373', genre: 'あるある・コント' },  // あるある・コント（約6分と長い）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@bobon__official/video/7700908275969264917', genre: 'あるある・コント' },  // あるある・コント
+    { type: 'tiktok', url: 'https://www.tiktok.com/@user3814193884367/video/7709778902020820232', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@xuthanhhoatong9/video/7710253059561049366', genre: 'ハプニング' },  // ハプニング
+    { type: 'tiktok', url: 'https://www.tiktok.com/@goosenoichinichi/video/7702446593970031879', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@rainking.2027/video/7692058822118051092', genre: 'すごい技' },  // すごい技
+    { type: 'tiktok', url: 'https://www.tiktok.com/@veu.harold.2007/video/7705595360936250646', genre: 'ハプニング' },  // ハプニング
+    { type: 'tiktok', url: 'https://www.tiktok.com/@love__cat3150/video/7709305147553336577', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@bobon__official/video/7699999568208891156', genre: 'あるある・コント' },  // あるある・コント
+    { type: 'tiktok', url: 'https://www.tiktok.com/@waybe_inc/video/7461804372742163720', genre: '雑学・クイズ' },  // 雑学・クイズ
+    { type: 'tiktok', url: 'https://www.tiktok.com/@saikooooo4519721/video/7709835669811531014', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@user65512614255421/video/7699702758395399446', genre: 'ハプニング' },  // ハプニング
+    { type: 'tiktok', url: 'https://www.tiktok.com/@buzz1movie/video/7710424290952367380', genre: '動物' },  // 動物
+    { type: 'tiktok', url: 'https://www.tiktok.com/@bobon__official/video/7711396151014018324', genre: 'あるある・コント' },  // あるある・コント
+    { type: 'tiktok', url: 'https://www.tiktok.com/@mochi.mochildren/video/7648420002164411668', genre: 'あるある・コント' },  // あるある・コント
+    { type: 'tiktok', url: 'https://www.tiktok.com/@satopi_tec0331/video/7578904519497501960', genre: 'あるある・コント' },  // あるある・コント
+    // ---- 新しく足したもの ----
+    { type: 'tiktok', url: 'https://www.tiktok.com/@kabe.race/video/7719109969404038408', genre: '気持ちいい系' },  // 物理シミュレーション（あなたが選んだもの）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@baito_rito/video/7642283837728378120', genre: 'あるある・コント' },  // 要確認：バイトの本音。料理中心なら外す
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ryan.gregory.ju.1709/video/7719561952648793366', genre: 'ハプニング' },  // 要確認：番組やアニメの切り抜きなら外す
+    { type: 'tiktok', url: 'https://www.tiktok.com/@sbctvpr/video/7662562100518112542', genre: 'ハプニング' },  // ドッキリ
+    { type: 'tiktok', url: 'https://www.tiktok.com/@boluck32/video/7720034015008574740', genre: 'ハプニング' },  // 失敗動画
+    { type: 'tiktok', url: 'https://www.tiktok.com/@bajin.bobbob/video/7611191355133447432', genre: 'ハプニング' },  // 失敗
+    { type: 'tiktok', url: 'https://www.tiktok.com/@rainking.2027/video/7685774280553991425', genre: 'ハプニング' },  // 失敗TOP5
+    { type: 'tiktok', url: 'https://www.tiktok.com/@sayamayaaya040/video/7028135758460505346', genre: 'ハプニング' },  // おもちゃ破壊（13秒）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ym7or/video/7710190909505277191', genre: 'ハプニング' },  // 夫婦のドッキリ
+    { type: 'tiktok', url: 'https://www.tiktok.com/@aidoki.1/video/7592081009630252306', genre: 'ハプニング' },  // ドッキリ
+    { type: 'tiktok', url: 'https://www.tiktok.com/@japanese.comedy6/video/7546157374667509013', genre: 'ハプニング' },  // 神回避まとめ
+    { type: 'tiktok', url: 'https://www.tiktok.com/@million_kai/video/7577336486341725460', genre: 'ハプニング' },  // 文化祭の名場面ランキング
+    { type: 'tiktok', url: 'https://www.tiktok.com/@dsmpuvbca4/video/7676410601756822814', genre: 'ハプニング' },  // 商品デモの失敗（約1分40秒とやや長い）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@daruidaruo/video/7683131234456767764', genre: 'ハプニング' },  // 思ってたんと違う（コント寄り）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@miraclestproject/video/7685409136741305617', genre: 'ハプニング' },  // ショートコント総集編（コント寄り）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@chriswa153/video/7649700404430654750', genre: '気持ちいい系' },  // 気持ちいい瞬間TOP6
+    { type: 'tiktok', url: 'https://www.tiktok.com/@nacl_alitte/video/7562488907770629383', genre: '気持ちいい系' },  // スライム作り
+    { type: 'tiktok', url: 'https://www.tiktok.com/@umm0.23/video/7710072334324911380', genre: '気持ちいい系' },  // スライム作り
+    { type: 'tiktok', url: 'https://www.tiktok.com/@gaiko_clean_project/video/7702011917560237333', genre: '気持ちいい系' },  // 高圧洗浄（業者の投稿）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@kouki_all.area/video/6979525188102688001', genre: '気持ちいい系' },  // 高圧洗浄
+    { type: 'tiktok', url: 'https://www.tiktok.com/@kawaken_3dcg/video/7572575205126622471', genre: '気持ちいい系' },  // 物理シミュレーション
+    { type: 'tiktok', url: 'https://www.tiktok.com/@suppl.22/video/7716850675958811911', genre: '気持ちいい系' },  // 分裂シミュレーション
+    { type: 'tiktok', url: 'https://www.tiktok.com/@eggsimulation/video/7668699270941379873', genre: '気持ちいい系' },  // ボールのシミュレーション
+    { type: 'tiktok', url: 'https://www.tiktok.com/@pitakubo5/video/7399129323497639185', genre: '気持ちいい系' },  // ビー玉の連鎖装置
+    { type: 'tiktok', url: 'https://www.tiktok.com/@davehax233/video/7640158778855410961', genre: '気持ちいい系' },  // マーブルマシン
+    { type: 'tiktok', url: 'https://www.tiktok.com/@kyonodoga/video/7595923551207689493', genre: 'すごい技' },  // スポーツの神業
+    { type: 'tiktok', url: 'https://www.tiktok.com/@user1415337974047/video/7703841736929348886', genre: 'すごい技' },  // ショベルカーの神業
+    { type: 'tiktok', url: 'https://www.tiktok.com/@user9256776606123/video/7703085964004003094', genre: 'すごい技' },  // ガラス職人
+    { type: 'tiktok', url: 'https://www.tiktok.com/@tomoki.magician/video/7719090725798939925', genre: 'すごい技' },  // 浮くテーブルのマジック
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ponponpon100/video/7706718659305016584', genre: 'すごい技' },  // マジック
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ume.japan/video/7677844075134881032', genre: 'すごい技' },  // マジック
+    { type: 'tiktok', url: 'https://www.tiktok.com/@sousukp.ch/video/7701238245589273877', genre: 'すごい技' },  // 10連けん玉
+    { type: 'tiktok', url: 'https://www.tiktok.com/@bunriryoudou/video/7688157062110448903', genre: 'すごい技' },  // レンガ職人
+    { type: 'tiktok', url: 'https://www.tiktok.com/@zatsugaku_brain/video/7478820442233523463', genre: '雑学・クイズ' },  // 雨の匂いの雑学
+    { type: 'tiktok', url: 'https://www.tiktok.com/@mosimolab/video/7625930899221138708', genre: '雑学・クイズ' },  // もしも〇〇したら
+    { type: 'tiktok', url: 'https://www.tiktok.com/@animal_lovers2310/video/7316699026559192321', genre: '雑学・クイズ' },  // シマエナガの雑学
+    { type: 'tiktok', url: 'https://www.tiktok.com/@zatsugaku.daily0/video/7635957499526483207', genre: '雑学・クイズ' },  // 役に立たないけど面白い雑学
+    { type: 'tiktok', url: 'https://www.tiktok.com/@life_hack_ai_world/video/7604269672028032272', genre: '雑学・クイズ' },  // ライフハック
+    { type: 'tiktok', url: 'https://www.tiktok.com/@sora_channel355/video/7329503157032160514', genre: '雑学・クイズ' },  // 10回クイズ
+    { type: 'tiktok', url: 'https://www.tiktok.com/@sora_channel355/video/7484617303255108882', genre: '雑学・クイズ' },  // なぞなぞ
+    { type: 'tiktok', url: 'https://www.tiktok.com/@starquizof/video/7639929371205078279', genre: '雑学・クイズ' },  // トリビアクイズ
+    { type: 'tiktok', url: 'https://www.tiktok.com/@no_shifuto/video/7718731415965175058', genre: 'あるある・コント' },  // バイトあるある
+    { type: 'tiktok', url: 'https://www.tiktok.com/@pawapawa__nyun/video/7716968301234130197', genre: 'あるある・コント' },  // バイト
+    { type: 'tiktok', url: 'https://www.tiktok.com/@matsushita0922/video/7624831620394028308', genre: 'あるある・コント' },  // 一人暮らしの理想と現実
+    { type: 'tiktok', url: 'https://www.tiktok.com/@daruidaruo/video/7677178747266616597', genre: 'あるある・コント' },  // 思ってたんと違う
+    { type: 'tiktok', url: 'https://www.tiktok.com/@botiri3284/video/7720582181726211348', genre: 'あるある・コント' },  // あるあるコント
+    { type: 'tiktok', url: 'https://www.tiktok.com/@cocoamga/video/7674612502491073800', genre: '動物' },  // アザラシのけんか
+    { type: 'tiktok', url: 'https://www.tiktok.com/@fa_animals/video/7698499047186861333', genre: '動物' },  // 面白い犬TOP5
+    { type: 'tiktok', url: 'https://www.tiktok.com/@pet.iyashi/video/7576808333915458824', genre: '動物' },  // 動物のハプニング集
+    // ---- 2026-12-18 確認後に足したもの ----
+    { type: 'tiktok', url: 'https://www.tiktok.com/@piropirapipupu/video/7664173866218048789', genre: 'ハプニング' },  // これは耐えられない（あなたが選んだもの）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@user13024183088600/video/7681641944858103053', genre: 'ハプニング' },  // ズッコケの瞬間
+    { type: 'tiktok', url: 'https://www.tiktok.com/@renakanuke0/video/7718701947901005057', genre: 'ハプニング' },  // 面白すぎる海TOP5
+    { type: 'tiktok', url: 'https://www.tiktok.com/@05_yk_12/video/7199160857283104001', genre: 'ハプニング' },  // エレベーターのハプニング（高校生の投稿）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@yuasho777/video/7430741520044592392', genre: 'ハプニング' },  // おもしろ動画
+    { type: 'tiktok', url: 'https://www.tiktok.com/@pandmannnnn/video/7308958530088733960', genre: 'ハプニング' },  // おもしろ動画（10秒）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@user7242180409942/video/7490599435198532882', genre: 'ハプニング' },  // おもしろ動画（8秒）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@jcbz09o7jr9/video/7673321220049259798', genre: 'あるある・コント' },  // 空気の読めない客TOP5
+    { type: 'tiktok', url: 'https://www.tiktok.com/@user1341169327052/video/7689007067150978326', genre: '気持ちいい系' },  // 見てて気持ちいい瞬間
+    { type: 'tiktok', url: 'https://www.tiktok.com/@sekainobin/video/7696045543927205121', genre: '気持ちいい系' },  // パーフェクトフィットTOP5
+    { type: 'tiktok', url: 'https://www.tiktok.com/@sinko23456/video/7619722721009732885', genre: '気持ちいい系' },  // 6秒で満足できる動画（10秒）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@60move.to.know/video/7715000020579126534', genre: '雑学・クイズ' },  // 雨の中、歩くのと走るのどっちが濡れない？
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ballrace_lab/video/7710287113060650260', genre: '気持ちいい系' },  // ボールレースのシミュレーション
+    { type: 'tiktok', url: 'https://www.tiktok.com/@resistance77777/video/7711297909903346950', genre: 'ハプニング' },  // 大学教授の神プレー集
+    // ---- 2026-12-18 追加：ボボン3本＋大学生向け6本 ----
+    { type: 'tiktok', url: 'https://www.tiktok.com/@bobon__official/video/7703782357723106580', genre: 'あるある・コント' },  // ボボン 久しぶりの友達に送る動画（19秒・440万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@bobon__official/video/7706850475206921492', genre: 'あるある・コント' },  // ボボン 奢って欲しい時に送る動画（19秒・380万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@bobon__official/video/7680922627787181333', genre: 'あるある・コント' },  // ボボン 寝る前のリアル（20秒・160万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@nidonetatsujin55makkori/video/7179555854721568001', genre: 'あるある・コント' },  // 大学生のめんどい時間割（20秒・210万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@tanaaka175/video/7712423665442376967', genre: 'あるある・コント' },  // ネタ中にツボる芸人まとめ（56秒・410万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@animal_buzz_paradise/video/7697152191974427925', genre: '動物' },  // ミームになった猫TOP5（30秒・21万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@only_60_seconds_/video/7719081846700641558', genre: 'ハプニング' },  // 運動音痴たちTOP5（49秒・8万回）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@daniebrx0nv/video/7720619545924259094', genre: 'ハプニング' },  // カップルの爆笑ハプニングTOP5（29秒）
+    { type: 'tiktok', url: 'https://www.tiktok.com/@ryu_chan_5963/video/7481579707717242130', genre: 'あるある・コント' },  // 理系と文系大学生の違い（62秒・19万回）
+  ]
+};
+const DEMO_REL = ['お湯の温度','豆の挽き目','ドリッパーの選び方','蒸らしの時間','注ぐ速さ','ペーパーの湿らせ方','豆の量と比率','淹れたあとの保存','スケールの使い方','フィルターの種類'];
+const DEMO_UNREL = ['猫のいる暮らし','筋トレ10分','京都の街歩き','ゲーム実況','ダンスのコツ','棚をDIY','スニーカー紹介','星空タイムラプス','犬の散歩','カレーの作り方','ギター弾いてみた','電車の車窓'];
+const TASK = 'お題：日本の旅行';
+// 問題あり動画（内容テストの動画）は、関係ある動画のなかだけ。出す時刻は、設定の「問題あり動画を出し終える時刻」までに、時刻でまばらに決める（makeSeq）
+// 問題あり動画が出ている最初の数秒は、スクロールできないようにする（0なら使わない）。動画の内容を見たかどうかまでは、強制できない
+const TEST_LOCK_S = 0;
+
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, Number.isFinite(v) ? v : a));
+
+function hashSeed(s){ let h = 2166136261; for (const c of s){ h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function rng(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function shuffle(arr, r){ const a = arr.slice(); for (let i = a.length - 1; i > 0; i--){ const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+// 関係ない動画が出る確率。視聴開始から start 分まで0、そこから full 分まで pMax へ直線的に増やし、そのあとは pMax のまま（経過時間で決める。強制終了はない）
+function pAt(t, c){
+  const t0 = c.start * 60, t1 = Math.max(t0 + 1, c.full * 60);   // 割合は、start 分から full 分にかけて 0 から pmax まで増え、そのあとは pmax のまま
+  return t <= t0 ? 0 : c.pmax * Math.min(1, (t - t0) / (t1 - t0));
+}
+let BUF = 5;   // いま見ている動画の、何本先まで用意しておくか（設定画面の「先読みの本数」で変えられる）
+
+function readCfg(){
+  return { pid: $('pid').value.trim() || 'P00', tspan: clamp(+$('tspan').value, 1, 120), endfrom: clamp(+$('endfrom').value, 0, 240),
+    pmax: clamp(+$('pmax').value, 0, 100) / 100, start: clamp(+$('kt').value, 0, 120), full: clamp(+$('full').value, 1, 120), dur: clamp(+$('dur').value, 2, 120), fast: clamp(+$('fast').value, 1, 30), buf: clamp(Math.round(+$('buf').value), 1, 8), debug: $('debug').checked };
+}
+
+function renderPlan(){
+  const c = readCfg(), N = Math.min(90, Math.max(1, Math.round(Math.max(c.full, c.tspan) + 10)));
+  $('strip').innerHTML = Array.from({ length: N }, (_, m) => {
+    const pc = Math.round(pAt((m + 0.5) * 60, c) * 100);
+    return '<i style="background:linear-gradient(to top,var(--unrel) ' + pc + '%,var(--rel) ' + pc + '%)"></i>';
+  }).join('');
+  const pm = Math.round(c.pmax * 100);
+  $('stat').textContent = '0〜' + c.start + '分は関係ある動画だけ。' + c.start + '分をすぎた最初のスワイプで、全員必ず関係ない動画が出ます。その後、' + c.full + '分に向けて、関係ない動画の割合が 0% から ' + pm + '% へ増え、' + c.full + '分以降は ' + pm + '% のままです。時間切れの終了はありません。問題あり動画は、' + c.tspan + '分までに、まばらに出ます。' + (c.endfrom === 0 ? '終了ボタンは、最初から出ます' : '終了ボタンは、' + c.endfrom + '分から出ます') + '（被験者が自分で押します）。';
+  const cnt = (a, t) => a.filter(x => !!x.test === t).length;
+  $('cat').textContent = '登録した動画：関係ある（問題あり ' + cnt(REAL.related, true) + '本・問題なし ' + cnt(REAL.related, false) + '本）　関係ない ' + REAL.unrelated.length + '本';
+  const RATE = 4, byFull = RATE * c.pmax / 2 * Math.max(0, c.full - c.start), after = RATE * c.pmax;
+  $('cat2').textContent = '関係ない動画の目安（1分に' + RATE + '本見る場合）：' + c.full + '分までに約' + Math.round(byFull) + '本、そのあとは1分に約' + after.toFixed(1) + '本。登録は' + REAL.unrelated.length + '本で、足りなくなると同じ動画をくり返します。';
+}
+
+// TikTokは、id か url（/video/数字）から動画IDを取り出す。取り出せないものは missing にする
+const ttIdOf = x => { if (x.id) return String(x.id); const m = /\/video\/(\d+)/.exec(x.url || ''); return m ? m[1] : ''; };
+function norm(x, kind, i){
+  const o = Object.assign({}, x, { kind, title: x.title || '' });
+  if (x.type === 'tiktok'){
+    const t = ttIdOf(x); o.missing = !t;
+    const sc = /tiktok\.com\/([^/?#]+)/.exec(x.short || '');
+    o.id = t || ('short:' + (sc ? sc[1] : kind[0] + (i + 1)));
+  } else o.id = x.id || x.src || (kind[0] + (i + 1));
+  return o;
+}
+function makeSeq(c){
+  const r = rng(hashSeed(c.pid));
+  const demo = (list, kind) => list.map((t, i) => ({ kind, type: 'demo', id: kind[0] + String(i + 1).padStart(2, '0'), title: t }));
+  const pool = {
+    related: REAL.related.length ? REAL.related.map((x, i) => norm(x, 'related', i)) : demo(DEMO_REL, 'related'),
+    unrelated: REAL.unrelated.length ? REAL.unrelated.map((x, i) => norm(x, 'unrelated', i)) : demo(DEMO_UNREL, 'unrelated')
+  };
+  // 問題あり動画（test: true の関係ある動画）は、問題の番号（q）の順に、視聴開始から tspan-2 分のなかを動画の本数ぶんに等分した枠に1本ずつ置く（順番は全員同じ。枠の中の時刻だけ人ごとに少し変わる）。
+  // 割合（関係ない動画が増える）に関係なく、時刻がきたら出す。関係ない動画の問題はやめたので、関係ない動画の test の印は使わない
+  const tests = pool.related.filter(x => x.test).map((x, k) => [x, k]).sort((p, q) => ((p[0].q || 99) - (q[0].q || 99)) || (p[1] - q[1])).map(p => p[0]);   // 問題の番号（q）の順に出す（全員同じ順番）
+  const others = { related: shuffle(pool.related.filter(x => !x.test), r), unrelated: shuffle(pool.unrelated, r) }, pos = { related: 0, unrelated: 0 };
+  const nT = tests.length, W = Math.max(1, c.tspan - 2) * 60;
+  const slots = tests.map((_, j) => (j + 0.15 + 0.7 * r()) * W / nT);   // 秒。増えていく順
+  let acc = 0, index = 0, ti = 0;
+  const testIds = tests.map(x => x.id);
+  // 次の1本を、その時点の経過時間から決める。確率を足し込んで、割合どおりに、ほぼ等間隔で関係ない動画を入れる
+  return { testIds, slots, force: false, rewind(removed){ removed.forEach(x => { if (x.test) ti--; else pos[x.kind]--; }); index -= removed.length; }, next(){
+    const tNow = (performance.now() - S.t0) / 1000;
+    let kind = 'related', forced = false;
+    if (this.force){ this.force = false; forced = true; kind = 'unrelated'; acc = 0; }   // 出し始める時刻をすぎたあと、最初の1本は、全員必ず関係ない動画
+    else if (tNow > c.start * 60){ acc += pAt(tNow, c); if (acc >= 1){ kind = 'unrelated'; acc -= 1; } }
+    // 問題あり動画の時刻がきていたら、次の1本にする。関係ある動画が選ばれたときは、そのまま置き換える。
+    // 関係ない動画が選ばれていて、時刻から45秒以上すぎているときは、割り込ませる（割り込ませた分は、次の関係ない動画に回す）
+    let base, round = 0, isTest = false;
+    if (!forced && ti < nT && tNow >= slots[ti] && (kind === 'related' || tNow - slots[ti] > 45)){
+      if (kind === 'unrelated') acc += 1;
+      kind = 'related'; base = tests[ti++]; isTest = true;
+    }
+    if (!isTest){   // 動画が足りなくなったら、2周目に入る（問題あり動画は、もう一度は出さない）
+      const list = others[kind], k2 = pos[kind]++;
+      base = list[k2 % list.length]; round = Math.floor(k2 / list.length);
+    }
+    return Object.assign({}, base, { index: index++, kind, round });
+  } };
+}
+
+/* ---- プレーヤー（試作用 / 動画ファイル / YouTube） ---- */
+class DemoPlayer {
+  constructor(item, host, dur, onEnded, h){
+    this.dur = dur * 1000; this.t = 0; this.onEnded = onEnded; this.h = h; h.dur(dur);
+    const hue = item.kind === 'related' ? 28 + (item.index * 7) % 18 : 190 + (item.index * 37) % 120;
+    host.innerHTML = '<div class="demo" style="background:linear-gradient(160deg,hsl(' + hue + ' 55% 34%),hsl(' + (hue + 25) + ' 60% 16%))">' +
+      '<div class="s">' + TASK + '</div><div class="t"></div><div class="s">試作用の動画（' + dur + '秒でくり返し）</div><div class="bar"><i></i></div></div>';
+    host.querySelector('.t').textContent = item.title;
+    this.bar = host.querySelector('.bar i');
+  }
+  play(){ this.t = 0; this.last = performance.now(); this.h.play(); const tick = now => { this.t += now - this.last; this.last = now;
+      if (this.t >= this.dur){ this.t = 0; this.onEnded(); } this.bar.style.transform = 'scaleX(' + (this.t / this.dur) + ')'; this.raf = requestAnimationFrame(tick); };
+    this.raf = requestAnimationFrame(tick); }
+  pause(){ cancelAnimationFrame(this.raf); this.h.stop(); }
+}
+class FilePlayer {
+  constructor(item, host, dur, onEnded, h){
+    this.v = document.createElement('video'); this.v.src = item.src; this.v.playsInline = true; this.v.preload = 'auto';
+    this.v.addEventListener('ended', () => { onEnded(); this.play(); });
+    this.v.addEventListener('playing', () => h.play());
+    this.v.addEventListener('pause', () => h.stop());
+    this.v.addEventListener('waiting', () => h.stop());
+    this.v.addEventListener('loadedmetadata', () => h.dur(this.v.duration));
+    host.appendChild(this.v);
+  }
+  play(){ this.v.currentTime = 0; const p = this.v.play(); if (p && p.catch) p.catch(() => {}); }
+  pause(){ this.v.pause(); }
+}
+let ytLoading = null;
+function loadYT(){
+  if (ytLoading) return ytLoading;
+  ytLoading = new Promise(res => { if (window.YT && window.YT.Player) return res();
+    const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; window.onYouTubeIframeAPIReady = () => res(); document.head.appendChild(s); });
+  return ytLoading;
+}
+// YouTubeのプレーヤーは1つだけ作り、動画を差し替えて再生する（最初の1回のタップだけで、以後は自動で再生されやすくなる）
+const YTS = {
+  p: null, ready: null, layer: null, tap: null, owner: null, playing: false, want: false, timer: null,
+  aligned(){ const f = $('feed'); return !S || S.active < 0 || Math.abs(f.scrollTop - S.active * f.clientHeight) < 3; },
+  ensure(){
+    if (this.ready) return this.ready;
+    this.ready = loadYT().then(() => new Promise(res => {
+      const fs = $('feedScreen'), L = document.createElement('div'); L.className = 'ytlayer'; fs.insertBefore(L, fs.querySelector('.hud'));
+      const d = document.createElement('div'); L.appendChild(d);
+      const t = document.createElement('button'); t.type = 'button'; t.hidden = true; t.className = 'yttap'; t.textContent = 'タップして再生';
+      t.addEventListener('click', () => { t.hidden = true; this.p.playVideo(); });
+      L.appendChild(t); this.layer = L; this.tap = t;
+      this.p = new window.YT.Player(d, { playerVars: { playsinline: 1, controls: 0, rel: 0, modestbranding: 1, fs: 0, disablekb: 1, iv_load_policy: 3 },
+        events: { onReady: () => res(), onAutoplayBlocked: () => this.blocked(), onStateChange: e => this.state(e.data),
+          onError: e => { if (this.owner) log('video_error', { index: this.owner.item.index, video_id: this.owner.item.id, kind: this.owner.item.kind, note: 'youtube_error ' + e.data }); } } });
+    }));
+    return this.ready;
+  },
+  blocked(){ if (this.want && this.layer){ this.layer.style.visibility = 'visible'; this.tap.hidden = false; } },
+  state(s){
+    const h = this.owner && this.owner.h;
+    if (s === 1){
+      this.playing = true; this.tap.hidden = true; clearTimeout(this.timer); if (this.aligned()) this.layer.style.visibility = 'visible';
+      if (h){ try { h.dur(this.p.getDuration()); } catch (e) {} h.play(); }
+    }
+    else if (s === 0){ if (h) h.stop(); if (this.want && this.owner){ this.owner.onEnded(); this.p.seekTo(0); this.p.playVideo(); } }
+    else { if (h) h.stop(); if (s !== 3) this.playing = false; }
+  },
+  play(owner){
+    this.owner = owner; this.want = true; this.playing = false;
+    if (this.layer){ this.layer.style.visibility = 'hidden'; this.tap.hidden = true; }
+    this.ensure().then(() => {
+      if (!this.want || this.owner !== owner) return;
+      this.p.loadVideoById(owner.item.id);
+      clearTimeout(this.timer); this.timer = setTimeout(() => { if (!this.playing) this.blocked(); }, 1500);
+    });
+  },
+  pause(owner){
+    if (this.owner !== owner) return;
+    this.want = false; clearTimeout(this.timer);
+    if (this.p && this.p.pauseVideo) this.p.pauseVideo();
+    if (this.layer){ this.layer.style.visibility = 'hidden'; this.tap.hidden = true; }
+  },
+  hideTemp(){ if (this.layer && this.want) this.layer.style.visibility = 'hidden'; },
+  showIfReady(){ if (this.layer && this.want && (this.playing || !this.tap.hidden)) this.layer.style.visibility = 'visible'; }
+};
+class YTPlayer {
+  constructor(item, host, dur, onEnded, h){ this.item = item; this.onEnded = onEnded; this.h = h; }
+  play(){ YTS.play(this); }
+  pause(){ YTS.pause(this); }
+}
+
+// TikTokの埋め込みプレーヤー（動画ごとにiframeを作る。再生・一時停止は postMessage で操作）
+const TT = [];
+window.addEventListener('message', e => {
+  const d = e.data;
+  if (!d || !d['x-tiktok-player']) return;
+  const p = TT.find(x => x.ifr && x.ifr.contentWindow === e.source);
+  if (p) p.onMsg(d);
+});
+class TTPlayer {
+  constructor(item, host, dur, onEnded, h){
+    this.h = h; this.item = item; this.host = host; this.onEnded = onEnded; this.ifr = null; this.ready = false; this.want = false; this.playing = false; this.mutedNow = null; this.coverPending = false; TT.push(this);
+    // 自動で再生されなかったときの最後の手段。通常は出ない（音を消した自動再生は、ブラウザに止められないため）
+    this.tap = document.createElement('button'); this.tap.type = 'button'; this.tap.hidden = true; this.tap.className = 'yttap'; this.tap.textContent = 'タップして再生';
+    this.tap.addEventListener('click', () => { this.tap.hidden = true; this.send('play'); this.send('unMute'); });
+    // 読み込み中や再生前に、TikTokの白い画面が見えないように、黒いカバーをかけておく（再生が始まったら外す）
+    this.cover = document.createElement('div'); this.cover.className = 'ttcover'; host.appendChild(this.cover);
+    host.appendChild(this.tap);
+    // 音を出せなかったときだけ出す、小さなボタン（動画は、音なしで先に流れている）
+    this.chip = document.createElement('button'); this.chip.type = 'button'; this.chip.hidden = true; this.chip.className = 'ttchip'; this.chip.textContent = 'タップして音を出す';
+    this.chip.addEventListener('click', () => { this.send('unMute'); this.chip.hidden = true; S.sound = true; log('unmute_tap', { index: this.item.index, video_id: this.item.id, kind: this.item.kind }); });
+    host.appendChild(this.chip);
+  }
+  showMissing(){
+    if (this.msg) return;
+    const d = document.createElement('div'); d.className = 'demo';
+    d.innerHTML = '<div class="t"></div><div class="s">TikTokの動画IDが未設定です（REAL の id か url を入れてください）</div><div class="s"></div>';
+    d.querySelector('.t').textContent = '動画ID未設定'; d.lastChild.textContent = this.item.short || '';
+    this.host.appendChild(d); this.msg = d;
+  }
+  // 音を消して自動再生する（ブラウザに止められない）。先読みした動画も、見えないところで音なしで流れていて、見えた瞬間に頭に戻して音を出す
+  // cold が true のときは、読み込みが終わったら止めておく（先の先の動画用）。ただし、埋め込み自体は autoplay=1 で作る（autoplay=0 で作ると、読み込みが終わった合図が来ないため）
+  build(cold){
+    if (this.ifr) return;
+    this.cold = !!cold;
+    const f = document.createElement('iframe');
+    f.src = 'https://www.tiktok.com/player/v1/' + encodeURIComponent(this.item.id) + '?controls=0&description=0&music_info=0&rel=0&loop=0&autoplay=1&muted=1';
+    f.allow = 'autoplay *; fullscreen; encrypted-media'; this.host.insertBefore(f, this.host.firstChild); this.ifr = f; this.buildAt = performance.now(); this.mutedNow = null;
+  }
+  send(type, value){
+    if (!this.ifr || !this.ifr.contentWindow) return;
+    const m = { 'x-tiktok-player': true, type }; if (value !== undefined) m.value = value;
+    this.ifr.contentWindow.postMessage(m, '*');
+  }
+  // 見える状態にする（カバーを外して、再生中として記録する）
+  showNow(){
+    clearTimeout(this.timerC); clearTimeout(this.timer); clearTimeout(this.timer3); clearTimeout(this.timer4);
+    this.coverPending = false; this.tap.hidden = true; this.cover.hidden = true;
+    if (this.ifr) this.ifr.style.pointerEvents = 'none';
+    this.h.play(); this.pokeSound();
+  }
+  // 音を出す。出せていなければ（ブラウザに止められたとき）、小さなボタンを出す
+  // 音は、視聴を始めるボタンを押したあとなら、タップなしで出せる。読み込みが遅いと反応が遅れるので、何度か送り直す。3.6秒たっても音なしのときだけ、ボタンを出す
+  clearSound(){ (this.tS || []).forEach(clearTimeout); this.tS = []; }
+  pokeSound(){
+    if (!this.want) return;
+    this.clearSound(); this.soundAt = performance.now(); this.soundLogged = false;
+    this.send('unMute');
+    [500, 1500, 3000].forEach(ms => this.tS.push(setTimeout(() => { if (this.want && this.mutedNow !== false) this.send('unMute'); }, ms)));
+    this.tS.push(setTimeout(() => {
+      if (!this.want) return;
+      const still = this.mutedNow === true; this.chip.hidden = !still;
+      if (still) log('sound_blocked', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'still_muted_3600ms' });
+    }, 3600));
+  }
+  onMsg(d){
+    if (d.type === 'onPlayerReady'){
+      this.ready = true;
+      log('player_ready', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'load_ms=' + Math.round(performance.now() - (this.buildAt || performance.now())) + (this.want ? ';visible' : ';preloaded') + (this.cold ? ';cold' : ';hot') });
+      if (this.want) this.start(); else if (this.cold){ this.send('mute'); this.send('pause'); } else if (this.pre) this.send('play');
+    }
+    else if (d.type === 'onStateChange'){
+      const v = d.value;
+      if (v === 1 && !this.want && this.cold){ this.send('mute'); this.send('pause'); this.playing = false; }   // 止めておく動画は、始まってしまったら止める
+      else if (v === 1){
+        this.playing = true; this.everPlayed = true;
+        if (this.want && !this.coverPending) this.showNow();
+      }
+      else if (v === 0){
+        this.h.stop(); this.playing = false;
+        if (this.want) this.onEnded();
+        this.send('seekTo', 0); this.send('play');   // 見ている動画も、先読み中の動画も、終わったら頭に戻してくり返す
+      }
+      else { this.h.stop(); if (v === 2 || v === -1) this.playing = false; }
+    } else if (d.type === 'onMute'){
+      this.mutedNow = !!(d.value !== undefined ? d.value : d.muted);
+      // 見えていない動画の音が出てしまったら、すぐ消す（TikTokの音の設定が、ほかの埋め込みにも伝わることがあるため）
+      if (!this.mutedNow && !this.want && this.ifr){ this.send('mute'); log('hidden_unmuted', { index: this.item.index, video_id: this.item.id, kind: this.item.kind }); }
+      if (!this.mutedNow){
+        this.chip.hidden = true;
+        if (this.want && this.soundAt && !this.soundLogged){ this.soundLogged = true; log('unmute_ok', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'ms=' + Math.round(performance.now() - this.soundAt) }); }
+      }
+    } else if (d.type === 'onCurrentTime'){
+      const v = d.value, dur = v && typeof v === 'object' ? v.duration : d.duration, cur = v && typeof v === 'object' ? v.currentTime : d.currentTime;
+      if (dur) this.h.dur(+dur);
+      // 先読みで流れていた動画を見せるときは、頭に戻ったことを確かめてから、カバーを外す
+      if (this.want && this.coverPending && this.playing && !(cur > 1.2)) this.showNow();
+    } else if (d.type === 'onPlayerError'){
+      const v = d.value, code = v && typeof v === 'object' ? v.errorCode : v;
+      log('video_error', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'tiktok_error ' + code });
+      if (this.want && +code === 3002) this.tap.hidden = false;
+    }
+  }
+  start(){ this.send('seekTo', 0); this.send('play'); this.pokeSound(); }
+  // 次に見る動画を、先に読み込んでおく（見えないところで、音なしで流しておく）
+  preload(cold){ if (!this.item.missing && !this.ifr){ this.pre = true; this.build(!!cold); } }
+  // 読み込み済みで止まっている動画を、次の1本になったとき、見えないところで音なしで流し始める
+  warm(){ if (!this.ifr || this.want) return; this.cold = false; if (this.ready && !this.playing) this.send('play'); }
+  // 通りすぎた動画のプレーヤーは、メモリを空けるため、しばらくしたら外す（戻ったときは作り直す）
+  release(){ if (!this.ifr) return; this.pause(); this.ifr.remove(); this.ifr = null; this.ready = false; this.playing = false; this.rebuilt = false; this.pre = false; this.cold = false; this.mutedNow = null; this.clearSound(); this.cover.hidden = false; }
+  play(){
+    if (this.item.missing){
+      this.showMissing();
+      log('video_error', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'tiktok_id_missing' });
+      return;
+    }
+    this.want = true; this.cold = false;
+    const hot = !!(this.ifr && this.ready && this.playing);   // 先読みで、すでに流れている
+    this.build();
+    if (hot){
+      this.coverPending = true; this.cover.hidden = false; this.start();
+      log('player_reveal', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'preloaded_playing' });
+      clearTimeout(this.timerC); this.timerC = setTimeout(() => { if (this.want && this.coverPending) this.showNow(); }, 500);
+    } else {
+      this.coverPending = false; this.cover.hidden = false; this.playing = false;
+      if (this.ready) this.start();
+    }
+    // 2秒たっても再生されなければ、もう一度再生を送る。6秒たってもだめなら、タップ表示を出す（最後の手段）
+    clearTimeout(this.timer); clearTimeout(this.timer3); clearTimeout(this.timer4);
+    this.timer = setTimeout(() => { if (!this.playing && this.want && this.ready){ this.send('play'); log('autoplay_blocked', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'resend_play' }); } }, 2000);
+    this.timer3 = setTimeout(() => { if (!this.playing && this.want) this.tap.hidden = false; }, 6000);
+    // 先読みしておいた埋め込みが、6秒以上たっても動き出さないときは、一度だけ作り直す（保険）
+    this.timer4 = setTimeout(() => { if (!this.playing && !this.ready && this.want && !this.rebuilt && this.pre && this.ifr){ this.rebuilt = true; this.pre = false; this.ifr.remove(); this.ifr = null; this.build(); log('player_rebuild', { index: this.item.index, video_id: this.item.id, kind: this.item.kind, note: 'not_ready_preloaded' }); } }, 4000);
+  }
+  pause(){
+    this.want = false; this.coverPending = false;
+    clearTimeout(this.timer); clearTimeout(this.timer3); clearTimeout(this.timer4); clearTimeout(this.timerC); this.clearSound();
+    this.tap.hidden = true; this.chip.hidden = true;
+    if (this.ifr) this.ifr.style.pointerEvents = 'none';
+    if (this.ready){ this.send('pause'); }
+  }
+}
+
+/* ---- セッション ---- */
+let S = null;
+const num = (v, d) => (v == null || !Number.isFinite(+v)) ? '' : (+v).toFixed(d);
+const median = a => { if (!a.length) return null; const b = a.slice().sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+
+function log(event, extra){
+  if (!S) return;
+  S.events.push(Object.assign({ t_epoch_ms: Date.now(), t_rel_s: ((performance.now() - S.t0) / 1000).toFixed(3), event }, extra || {}));
+}
+
+// --- スクロール（1回のスワイプ＝動きはじめから止まるまで） ---
+function trackScroll(){
+  const now = performance.now(), f = $('feed');
+  if (!S.sg){ S.sgId++; S.sg = { id: S.sgId, t0: now, last: now, y0: f.scrollTop, y1: f.scrollTop }; log('scroll_start', { note: 'gesture=' + S.sgId }); }
+  S.sg.last = now; S.sg.y1 = f.scrollTop;
+}
+function finishScroll(){
+  const g = S.sg; if (!g) return; S.sg = null;
+  const sec = (g.last - g.t0) / 1000, px = Math.abs(g.y1 - g.y0);
+  log('scroll_end', { scroll_s: sec.toFixed(3), scroll_px: Math.round(px), note: 'gesture=' + g.id });
+  S.scrolls.push({ s: sec, px });
+  const v = S.visits[S.visits.length - 1];
+  if (v && v.scrollId === g.id){ v.scrollS = sec; v.scrollPx = px; }
+}
+function onFeedScroll(){
+  if (!S || S.ended) return;
+  trackScroll(); S.lastScrollAt = performance.now();
+  YTS.hideTemp(); clearTimeout(S.sc);
+  S.sc = setTimeout(() => { finishScroll(); if (YTS.aligned()) YTS.showIfReady(); }, 150);
+}
+
+// --- 画面に触れた記録（タップ／スワイプ） ---
+function bindTouch(){
+  const fs = $('feedScreen');
+  fs.addEventListener('pointerdown', e => {
+    if (!S || S.ended) return;
+    const t = e.target, c = sel => !!(t && t.closest && t.closest(sel));
+    S.tp = { t: performance.now(), x: e.clientX, y: e.clientY, moved: false, tapPlay: c('.yttap'), stop: c('.stop,.cfmwrap') };
+  }, { passive: true });
+  fs.addEventListener('pointermove', e => {
+    const p = S && S.tp; if (p && !p.moved && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 12) p.moved = true;
+  }, { passive: true });
+  const up = () => {
+    const p = S && S.tp; if (!p) return; S.tp = null;
+    if (p.stop || S.ended) return;
+    const kind = (p.moved || S.sg) ? 'swipe' : (p.tapPlay ? 'tap_play' : 'tap');
+    log('touch', { touch_s: ((performance.now() - p.t) / 1000).toFixed(3), note: kind });
+    S.touches.push({ t: (p.t - S.t0) / 1000, kind });
+  };
+  fs.addEventListener('pointerup', up); fs.addEventListener('pointercancel', up);
+}
+
+// --- 再生している時間（動画ごと） ---
+function curVisit(i){ const v = S && S.visits[S.visits.length - 1]; return (v && v.index === i && !v.left && !S.ended) ? v : null; }
+function playOn(i){
+  const v = curVisit(i); if (!v || v.playSince != null) return;
+  v.playSince = performance.now(); if (v.firstPlayAt == null) v.firstPlayAt = v.playSince;
+  log('play_start', { index: i, video_id: v.id, kind: v.kind, type: v.type });
+}
+function playOff(i, quiet){
+  const v = curVisit(i); if (!v || v.playSince == null) return;
+  v.playMs += performance.now() - v.playSince; v.playSince = null;
+  if (!quiet) log('play_stop', { index: i, video_id: v.id, kind: v.kind, type: v.type });
+}
+function setDur(i, d){ if (S && S.durs[i] == null && Number.isFinite(d) && d > 0) S.durs[i] = d; }
+
+function activate(i){
+  if (!S || S.ended || i === S.active) return;
+  const from = S.active;
+  if (from >= 0) leave(from, 'scroll');
+  S.active = i; const it = S.items[i]; S.enteredAt = performance.now();
+  const dir = from >= 0 ? (i > from ? 'down' : 'up') : 'first';
+  S.visits.push({ n: S.visits.length + 1, index: i, id: it.id, kind: it.kind, type: it.type, enter: S.enteredAt, dir, left: false,
+    playMs: 0, playSince: null, firstPlayAt: null, endedAtEnter: S.endedCount[i], scrollId: S.sg ? S.sg.id : null, scrollS: null, scrollPx: null });
+  log('video_show', { index: i, video_id: it.id, kind: it.kind, type: it.type, from_index: from >= 0 ? from : '', note: (from >= 0 ? dir : 'first') + (it.genre ? ';genre=' + it.genre : '') });
+  S.players[i].play();
+  ensureAhead(i);
+  // 先読みは、いまの動画が再生を始めたら始める。始まらないときの保険として、4秒たったら始める
+  clearTimeout(S.pf); S.pf = setTimeout(() => { if (S && !S.ended && S.active === i && S.preFor !== i) preAhead(i); }, 4000);
+  // 先読みと片づけは、スクロールが止まって少しあとに行う。止まった直後に重い処理をすると、スクロールの最後が、もたつくため
+  // 通りすぎた動画のプレーヤーは外す（1本前は、戻ったとき用に残す）。次の1本の先読みは、いまの動画が再生を始めてから（preNext）
+  clearTimeout(S.pl);
+  S.pl = setTimeout(() => {
+    if (!S || S.ended || S.active !== i) return;
+    for (let j = i - 2; j >= Math.max(0, i - 4); j--){ const old = S.players[j]; if (old && old.release) old.release(); }
+  }, 700);
+  if (TEST_LOCK_S > 0 && it.test){
+    const f = $('feed'); f.style.overflowY = 'hidden'; clearTimeout(S.lk);
+    log('lock_start', { index: i, video_id: it.id, kind: it.kind, note: 'lock_s=' + TEST_LOCK_S });
+    S.lk = setTimeout(() => { f.style.overflowY = ''; log('lock_end', { index: i, video_id: it.id, kind: it.kind }); }, TEST_LOCK_S * 1000);
+  }
+  updateDbg();
+}
+function leave(i, why){
+  const it = S.items[i], v = S.visits[S.visits.length - 1], now = performance.now();
+  S.players[i].pause();
+  playOff(i, true);
+  v.left = true; v.why = why; v.leave = now; v.dwell = (now - v.enter) / 1000; v.play = v.playMs / 1000;
+  v.loops = S.endedCount[i] - v.endedAtEnter; v.dur = S.durs[i];
+  v.delay = v.firstPlayAt != null ? (v.firstPlayAt - v.enter) / 1000 : null;
+  log('video_leave', { index: i, video_id: it.id, kind: it.kind, type: it.type, dwell_s: v.dwell.toFixed(3), play_s: v.play.toFixed(3),
+    duration_s: num(v.dur, 2), completed: v.loops > 0 ? 1 : 0, note: why });
+}
+function updateDbg(){
+  if (!S || !S.cfg.debug) return;
+  const it = S.items[S.active]; if (!it) return;
+  const el = ((performance.now() - S.t0) / 1000), m = Math.floor(el / 60), s = Math.floor(el % 60);
+  const unrelSoFar = S.items.slice(0, S.active + 1).filter(x => x.kind === 'unrelated').length, testSoFar = S.items.slice(0, S.active + 1).filter(x => x.test).length;
+  $('dbg').textContent = (S.active + 1) + ' 本目\n' + (it.kind === 'related' ? '関係ある' : '関係ない') + '（' + it.type + '）' + (it.test ? ' 問題あり' : '') + '\n経過 ' + m + ':' + String(s).padStart(2, '0') + '\n問題あり ' + testSoFar + '/' + S.testIds.length + '\n関係ない累計 ' + unrelSoFar + '本\n今の確率 ' + Math.round(pAt(m * 60 + s, S.cfg) * 100) + '%' + (it.type === 'tiktok' ? '\n音 ' + (S.players[S.active].mutedNow === true ? 'ミュート' : S.players[S.active].mutedNow === false ? '出ている' : '不明') : '');
+}
+// いま見ている動画の先を、BUF本ぶん、順番に読み込む。
+// 次の1本だけは、見えないところで音なしで流しておく（すぐ見せるため）。その先は、読み込んで止めておくだけにする（全部を同時に流すと、通信と端末が重くなるため）。
+// 1本ずつ読み込み、準備ができる（または2.5秒たつ）のを待ってから、次を始める。スクロール中は待つ
+function preAhead(i){
+  if (!S || S.ended || S.active !== i) return;
+  S.preFor = i; const tok = S.preTok = (S.preTok || 0) + 1;
+  const alive = () => S && !S.ended && S.active === i && S.preTok === tok;
+  const step = k => {
+    if (!alive() || k > BUF) return;
+    if (S.sg || performance.now() - (S.lastScrollAt || 0) < 250){ setTimeout(() => step(k), 200); return; }
+    const pl = S.players[i + k];
+    if (!pl || !pl.preload){ step(k + 1); return; }
+    pl.preload(true);
+    const t0 = performance.now();
+    const wait = () => { if (!alive()) return; if (pl.ready || pl.item.missing || performance.now() - t0 > 2500) step(k + 1); else setTimeout(wait, 150); };
+    wait();
+  };
+  setTimeout(() => step(1), 300);
+}
+function addSlide(){
+  const it = S.gen.next(), i = it.index, feed = $('feed');
+  S.items.push(it); S.endedCount.push(0); S.durs.push(null);
+  const slide = document.createElement('section'); slide.className = 'slide'; slide.dataset.i = i;
+  feed.appendChild(slide);
+  const onEnded = () => { S.endedCount[i]++; log('video_ended', { index: i, video_id: it.id, kind: it.kind, note: 'count=' + S.endedCount[i] }); };
+  const hooks = { play: () => { playOn(i); preAhead(i); }, stop: () => playOff(i), dur: d => setDur(i, d) };
+  const P = it.type === 'file' ? FilePlayer : it.type === 'youtube' ? YTPlayer : it.type === 'tiktok' ? TTPlayer : DemoPlayer;
+  const pl = new P(it, slide, S.cfg.dur, onEnded, hooks); S.players.push(pl);
+  S.io.observe(slide);
+}
+// 出し始める時刻（既定15分）になったとき、まだ見ていない先読み分を作り直して、そのあと最初に出す動画を必ず関係ない動画にする
+// すでに読み込み済みの次の1本（S.active + 1）は、消さずに残す。消すと、そのスワイプだけ読み込みが間に合わず、間が長くなるため
+// そのため、関係ない動画が出るのは、時刻をすぎたあと2回目のスワイプから（1回目は、読み込み済みの関係ある動画）
+function rebuildAhead(){
+  const keep = S.active + 2;
+  for (let i = S.items.length - 1; i >= keep; i--){
+    const sl = document.querySelector('.slide[data-i="' + i + '"]');
+    if (sl){ S.io.unobserve(sl); sl.remove(); }
+  }
+  const removed = S.items.splice(keep); S.players.length = keep; S.endedCount.length = keep; S.durs.length = keep;
+  S.gen.rewind(removed); S.gen.force = true; ensureAhead(S.active);
+  log('unrelated_onset', { index: keep, note: 'elapsed_s=' + Math.round((performance.now() - S.t0) / 1000) + ';keep_preloaded_next=1' });
+  preAhead(S.active);
+}
+function ensureAhead(i){ while (S.items.length < i + 1 + BUF) addSlide(); }
+function start(){
+  const cfg = readCfg(), feed = $('feed');
+  BUF = cfg.buf;
+  feed.innerHTML = '';
+  S = { cfg, items: [], players: [], endedCount: [], durs: [], events: [], visits: [], scrolls: [], touches: [],
+    sg: null, sgId: 0, tp: null, active: -1, ended: false, t0: performance.now(), startedAt: new Date() };
+  S.gen = makeSeq(cfg); S.testIds = S.gen.testIds;
+  S.io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting && e.intersectionRatio >= 0.6) activate(+e.target.dataset.i); }), { root: feed, threshold: [0.6] });
+  for (let i = 0; i <= BUF; i++) addSlide();
+  $('setup').hidden = true; $('endScreen').hidden = true; $('feedScreen').hidden = false;
+  $('dbg').hidden = !cfg.debug;
+  feed.onscroll = onFeedScroll;
+  feed.scrollTop = 0;
+  $('cfm').hidden = true; setStop(cfg.endfrom === 0 || cfg.debug);   // 実験者用の表示がオンのときは、最初から終了ボタンを出す
+  log('session_start', { note: 'pid=' + cfg.pid + ' test_span_min=' + cfg.tspan + ' end_from_min=' + cfg.endfrom + ' unrelated_from_min=' + cfg.start + ' full_min=' + cfg.full + ' pmax=' + cfg.pmax + ' fast_s=' + cfg.fast + ' iso=' + S.startedAt.toISOString() });
+  activate(0);
+  S.timer = setInterval(() => {
+    updateDbg();
+    if (!S.onset && (performance.now() - S.t0) / 1000 >= cfg.start * 60 && (performance.now() - (S.lastScrollAt || 0)) > 500){ S.onset = true; rebuildAhead(); }
+    if (!S.endShown && (performance.now() - S.t0) / 1000 >= cfg.endfrom * 60) setStop(true);   // 時間切れの強制終了はない
+  }, 250);
+  try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(w => { S.wake = w; }).catch(() => {}); } catch (e) {}
+  try { feed.focus(); } catch (e) {}
+}
+
+/* ---- 集計 ---- */
+const q = v => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+const table = (cols, rows) => [cols.join(',')].concat(rows.map(r => cols.map(c => q(r[c])).join(','))).join('\n');
+
+function eventsCsv(){
+  return table(['t_epoch_ms', 't_rel_s', 'event', 'index', 'video_id', 'kind', 'type', 'dwell_s', 'play_s', 'duration_s', 'completed', 'from_index', 'scroll_s', 'scroll_px', 'touch_s', 'note'], S.events);
+}
+function visitRows(){
+  const fast = S.cfg.fast;
+  return S.visits.map(v => ({
+    visit: v.n, index: v.index, video_id: v.id, kind: v.kind, type: v.type,
+    enter_t_s: num((v.enter - S.t0) / 1000, 3), leave_t_s: num((v.leave - S.t0) / 1000, 3),
+    dwell_s: num(v.dwell, 3), play_s: num(v.play, 3), duration_s: num(v.dur, 2),
+    play_ratio: v.dur ? num(v.play / v.dur, 3) : '', start_delay_s: num(v.delay, 3),
+    loops: v.loops, completed: v.loops > 0 ? 1 : 0, direction: v.dir, leave_reason: v.why,
+    scroll_before_s: num(v.scrollS, 3), scroll_before_px: v.scrollPx == null ? '' : Math.round(v.scrollPx),
+    fast_skip: v.why === 'scroll' ? (v.dwell < fast ? 1 : 0) : '',
+    test: S.items[v.index].test ? 1 : 0,
+    genre: S.items[v.index].genre || '',
+    category: v.kind + (S.items[v.index].test ? '_test' : '_other')
+  }));
+}
+function metrics(){
+  const vs = S.visits, T = (S.tEnd - S.t0) / 1000, fast = S.cfg.fast;
+  const done = vs.filter(v => v.why === 'scroll');
+  const half = x => (x.enter - S.t0) / 1000 < T / 2;
+  const dw = a => a.map(v => v.dwell);
+  let streak = 0, maxStreak = 0;
+  done.forEach(v => { if (v.dwell < fast){ streak++; maxStreak = Math.max(maxStreak, streak); } else streak = 0; });
+  const sc = S.scrolls.filter(g => g.px >= 10);
+  const pts = [0].concat(S.touches.map(t => t.t), [T]); let gap = 0;
+  for (let i = 1; i < pts.length; i++) gap = Math.max(gap, pts[i] - pts[i - 1]);
+  const dwellAll = vs.reduce((a, v) => a + v.dwell, 0), playAll = vs.reduce((a, v) => a + v.play, 0);
+  const ratios = done.filter(v => v.dur).map(v => v.play / v.dur);
+  const tIds = new Set(S.testIds), seenT = new Set(vs.filter(v => tIds.has(v.id)).map(v => v.id));
+  const fullS = S.cfg.full * 60, afterFull = vs.filter(v => (v.enter - S.t0) / 1000 >= fullS);
+  return {
+    pid: S.cfg.pid, session_s: T, n_visits: vs.length, n_videos: new Set(vs.map(v => v.index)).size, n_back: vs.filter(v => v.dir === 'up').length,
+    n_related: vs.filter(v => v.kind === 'related').length, n_unrelated: vs.filter(v => v.kind === 'unrelated').length,
+    dwell_median_s: median(dw(done)), dwell_mean_s: mean(dw(done)),
+    dwell_median_first_half_s: median(dw(done.filter(half))), dwell_median_second_half_s: median(dw(done.filter(v => !half(v)))),
+    dwell_median_related_s: median(dw(done.filter(v => v.kind === 'related'))), dwell_median_unrelated_s: median(dw(done.filter(v => v.kind === 'unrelated'))),
+    dwell_mean_first_half_s: mean(dw(done.filter(half))), dwell_mean_second_half_s: mean(dw(done.filter(v => !half(v)))),
+    dwell_mean_related_s: mean(dw(done.filter(v => v.kind === 'related'))), dwell_mean_unrelated_s: mean(dw(done.filter(v => v.kind === 'unrelated'))),
+    play_total_s: playAll, dwell_total_s: dwellAll, play_share: dwellAll ? playAll / dwellAll : null, play_ratio_median: median(ratios),
+    fast_threshold_s: fast, fast_skip_n: done.filter(v => v.dwell < fast).length, fast_skip_rate: done.length ? done.filter(v => v.dwell < fast).length / done.length : null, fast_skip_max_streak: maxStreak,
+    complete_rate: done.length ? done.filter(v => v.loops > 0).length / done.length : null, loops_total: vs.reduce((a, v) => a + v.loops, 0),
+    scroll_n: sc.length, scroll_total_s: sc.reduce((a, g) => a + g.s, 0), scroll_median_s: median(sc.map(g => g.s)), scroll_median_px: median(sc.map(g => g.px)),
+    touch_n: S.touches.length, tap_n: S.touches.filter(t => t.kind === 'tap').length, longest_no_touch_s: gap,
+    after_full_s: Math.max(0, T - fullS), after_full_n: afterFull.length, after_full_unrel_share: afterFull.length ? afterFull.filter(v => v.kind === 'unrelated').length / afterFull.length : null,
+    test_total: tIds.size, test_reached: seenT.size, test_missed: Array.from(tIds).filter(x => !seenT.has(x)).join(' ')
+  };
+}
+const SUMMARY_LABELS = [
+  ['session_s', '視聴した時間（秒）', 1], ['n_visits', '表示した回数（戻った分を含む）', 0], ['n_videos', '見た動画の本数', 0], ['n_back', '上に戻った回数', 0],
+  ['dwell_median_s', '1本あたりの滞在時間・中央値（秒）', 1], ['dwell_median_first_half_s', '　前半の中央値（秒）', 1], ['dwell_median_second_half_s', '　後半の中央値（秒）', 1],
+  ['dwell_median_related_s', '　関係ある動画の中央値（秒）', 1], ['dwell_median_unrelated_s', '　関係ない動画の中央値（秒）', 1],
+  ['dwell_mean_s', '1本あたりの滞在時間・平均（秒）', 1], ['dwell_mean_first_half_s', '　前半の平均（秒）', 1], ['dwell_mean_second_half_s', '　後半の平均（秒）', 1],
+  ['dwell_mean_related_s', '　関係ある動画の平均（秒）', 1], ['dwell_mean_unrelated_s', '　関係ない動画の平均（秒）', 1],
+  ['play_share', '滞在のうち実際に再生していた割合', 2], ['play_ratio_median', '動画の長さに対する再生時間の割合・中央値', 2],
+  ['fast_skip_rate', 'すぐスキップした割合', 2], ['fast_skip_max_streak', 'すぐスキップが続いた最大の回数', 0], ['complete_rate', '最後まで見た割合', 2],
+  ['scroll_n', 'スクロールの回数', 0], ['scroll_total_s', 'スクロールしていた時間の合計（秒）', 1], ['scroll_median_s', '1回のスクロール時間・中央値（秒）', 2],
+  ['touch_n', '画面に触れた回数', 0], ['tap_n', '　うち、タップ（スワイプ以外）', 0], ['longest_no_touch_s', '触れていない最長の時間（秒）', 1],
+  ['after_full_s', '関係ない動画の割合が最大になった時刻以降に、見続けた時間（秒）', 1], ['after_full_unrel_share', '　そのあいだの、関係ない動画の割合', 2],
+  ['test_total', '内容テスト用（問題あり）の動画の本数', 0], ['test_reached', '　そのうち、画面に出た本数', 0]
+];
+function buildOutputs(){
+  const m = metrics(), cols = Object.keys(m);
+  const row = {}; cols.forEach(c => { row[c] = typeof m[c] === 'number' ? (Number.isInteger(m[c]) ? m[c] : +m[c].toFixed(4)) : (m[c] == null ? '' : m[c]); });
+  S.out = { events: eventsCsv(), visits: table(Object.keys(visitRows()[0] || { visit: 1 }), visitRows()), summary: table(cols, [row]) };
+  $('sumView').innerHTML = SUMMARY_LABELS.map(([k, label, d]) => '<span>' + label + '</span><span>' + (m[k] == null ? '–' : (+m[k]).toFixed(d)) + '</span>').join('');
+}
+const KIND_NOTE = {
+  events: '時刻順のすべての記録。スクロールの開始・終了、再生の開始・停止、画面に触れた記録も入っています。',
+  visits: '動画を画面に出した1回ごとの1行。滞在時間、実際の再生時間、動画の長さ、直前のスクロール時間などです。',
+  summary: '参加者1人につき1行。分析で人を並べるときに使います。'
+};
+function showKind(k){
+  S.kind = k; $('csv').value = S.out[k]; $('kindNote').textContent = KIND_NOTE[k]; $('msg').textContent = '';
+  document.querySelectorAll('[data-k]').forEach(b => { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+}
+function end(reason){
+  if (!S || S.ended) return;
+  $('cfm').hidden = true;
+  finishScroll();
+  if (S.active >= 0) leave(S.active, 'end');
+  S.ended = true; clearTimeout(S.lk); $('feed').style.overflowY = ''; S.tEnd = performance.now(); clearInterval(S.timer); S.io.disconnect();
+  S.players.forEach(p => p.pause());
+  log('session_end', { note: reason });
+  try { if (S.wake) S.wake.release(); } catch (e) {}
+  const shown = new Set(S.events.filter(e => e.event === 'video_show').map(e => e.index));
+  const un = S.items.filter(x => shown.has(x.index) && x.kind === 'unrelated').length;
+  $('endStat').textContent = '参加者 ' + S.cfg.pid + '　見た動画 ' + shown.size + '本（関係ない動画 ' + un + '本）　終了の理由：' + ({ manual: '被験者が終了ボタンを押した', experimenter: '実験者が長押しで終了' }[reason] || reason);
+  buildOutputs(); showKind('events');
+  $('feedScreen').hidden = true; $('endScreen').hidden = false;
+}
+
+$('start').addEventListener('click', start);
+// 終了ボタン：時刻をすぎたら見えるようになる。タップすると確認が出て、「終える」で終了。時刻まえは見えず、実験者だけが1.5秒の長押しで終了できる
+function setStop(on){
+  const b = $('stop'); b.classList.toggle('ready', on); b.classList.toggle('hid', !on); b.textContent = on ? '視聴を終える' : '終了';
+  if (on && S && !S.endShown){ S.endShown = true; log('end_button_shown', { note: 'elapsed_s=' + Math.round((performance.now() - S.t0) / 1000) }); }
+}
+{
+  const b = $('stop'); let pt = null;
+  b.addEventListener('pointerdown', () => { clearTimeout(pt); pt = setTimeout(() => { if (S && !S.ended && !b.classList.contains('ready')) end('experimenter'); }, 1500); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => b.addEventListener(ev, () => clearTimeout(pt)));
+  b.addEventListener('click', () => { if (S && !S.ended && b.classList.contains('ready')){ $('cfm').hidden = false; log('end_confirm_open'); } });
+  $('cfmNo').addEventListener('click', () => { $('cfm').hidden = true; if (S && !S.ended) log('end_cancel'); });
+  $('cfmYes').addEventListener('click', () => end('manual'));
+}
+$('again').addEventListener('click', () => { $('endScreen').hidden = true; $('setup').hidden = false; });
+document.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => { if (S && S.out) showKind(b.dataset.k); }));
+$('copy').addEventListener('click', () => {
+  const ta = $('csv');
+  const fallback = () => { ta.focus(); ta.select(); $('msg').textContent = '選択しました。コピーしてください。'; };
+  try { navigator.clipboard.writeText(ta.value).then(() => { $('msg').textContent = 'コピーしました。'; }, fallback); } catch (e) { fallback(); }
+});
+function saveCsv(kind){
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + S.out[kind]], { type: 'text/csv' }));
+  a.download = 'viewing_' + kind + '_' + S.cfg.pid + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+}
+$('dl').addEventListener('click', () => {
+  try { saveCsv(S.kind); $('msg').textContent = '保存を試しました。保存されないときは、コピーして使ってください。'; }
+  catch (e) { $('msg').textContent = 'この画面では保存できません。コピーして使ってください。'; }
+});
+$('dlAll').addEventListener('click', () => {
+  try { ['events', 'visits', 'summary'].forEach((k, i) => setTimeout(() => saveCsv(k), i * 400)); $('msg').textContent = '3つの保存を試しました。保存されないときは、1つずつコピーして使ってください。'; }
+  catch (e) { $('msg').textContent = 'この画面では保存できません。コピーして使ってください。'; }
+});
+document.addEventListener('visibilitychange', () => { if (S && !S.ended) log(document.hidden ? 'page_hidden' : 'page_visible'); });
+bindTouch();
+['pid','pmax','kt','full','tspan','endfrom','dur','fast'].forEach(id => $(id).addEventListener('input', renderPlan));
+if (location.protocol === 'file:' && [].concat(REAL.related, REAL.unrelated).some(x => x.type === 'youtube' || x.type === 'tiktok')) $('fileWarn').hidden = false;
+{ const miss = [].concat(REAL.related, REAL.unrelated).filter(x => x.type === 'tiktok' && !ttIdOf(x)).length;
+  if (miss){ $('ttWarn').textContent = 'TikTokの動画IDが未設定の動画が ' + miss + '本あります。このままでは再生されず、「動画ID未設定」と表示されます。'; $('ttWarn').hidden = false; } }
+renderPlan();
+window.__feedTest = { get S(){ return S; }, end, activate };
+})();
+</script>
+</body></html>
